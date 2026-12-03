@@ -1,0 +1,181 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.9.8",
+  "resource_changes": [
+    {
+      "address": "aws_vpc.main",
+      "type": "aws_vpc",
+      "name": "main",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["no-op"],
+        "before": {
+          "cidr_block": "10.0.0.0/16",
+          "enable_dns_hostnames": true,
+          "tags": { "Environment": "prod" }
+        },
+        "after": {
+          "cidr_block": "10.0.0.0/16",
+          "enable_dns_hostnames": true,
+          "tags": { "Environment": "prod" }
+        }
+      }
+    },
+    {
+      "address": "aws_subnet.private[0]",
+      "type": "aws_subnet",
+      "name": "private",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["no-op"],
+        "before": {
+          "availability_zone": "us-east-1a",
+          "cidr_block": "10.0.1.0/24",
+          "vpc_id": "vpc-0a1b2c3d"
+        },
+        "after": {
+          "availability_zone": "us-east-1a",
+          "cidr_block": "10.0.1.0/24",
+          "vpc_id": "vpc-0a1b2c3d"
+        }
+      }
+    },
+    {
+      "address": "aws_kms_key.rds_encryption",
+      "type": "aws_kms_key",
+      "name": "rds_encryption",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["delete", "create"],
+        "before": {
+          "deletion_window_in_days": 7,
+          "enable_key_rotation": false,
+          "description": "Legacy RDS encryption key"
+        },
+        "after": {
+          "deletion_window_in_days": 30,
+          "enable_key_rotation": true,
+          "description": "Prod RDS encryption key v2"
+        }
+      }
+    },
+    {
+      "address": "aws_db_instance.orders",
+      "type": "aws_db_instance",
+      "name": "orders",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["delete", "create"],
+        "before": {
+          "identifier": "prod-orders-db",
+          "engine": "postgres",
+          "engine_version": "15.4",
+          "instance_class": "db.r6g.large",
+          "password": "old-secret-password-123",
+          "storage_encrypted": true
+        },
+        "after": {
+          "identifier": "prod-orders-db",
+          "engine": "postgres",
+          "engine_version": "16.3",
+          "instance_class": "db.r6g.xlarge",
+          "password": "new-super-secret-password-999",
+          "storage_encrypted": true
+        },
+        "before_sensitive": { "password": true },
+        "after_sensitive": { "password": true }
+      }
+    },
+    {
+      "address": "aws_secretsmanager_secret.db_creds",
+      "type": "aws_secretsmanager_secret",
+      "name": "db_creds",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "name": "prod/orders/db-credentials",
+          "recovery_window_in_days": 7
+        },
+        "after": {
+          "name": "prod/orders/db-credentials",
+          "recovery_window_in_days": 30
+        }
+      }
+    },
+    {
+      "address": "aws_eks_node_group.workers",
+      "type": "aws_eks_node_group",
+      "name": "workers",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "cluster_name": "prod-core-eks",
+          "instance_types": ["m6i.large"],
+          "scaling_config": { "desired_size": 3, "max_size": 6 }
+        },
+        "after": {
+          "cluster_name": "prod-core-eks",
+          "instance_types": ["m6i.xlarge"],
+          "scaling_config": { "desired_size": 5, "max_size": 10 }
+        }
+      }
+    },
+    {
+      "address": "aws_cloudwatch_metric_alarm.db_cpu_high",
+      "type": "aws_cloudwatch_metric_alarm",
+      "name": "db_cpu_high",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {
+          "alarm_name": "prod-orders-db-cpu-high",
+          "comparison_operator": "GreaterThanThreshold",
+          "threshold": 80
+        }
+      }
+    },
+    {
+      "address": "aws_s3_bucket.legacy_logs",
+      "type": "aws_s3_bucket",
+      "name": "legacy_logs",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["delete"],
+        "before": {
+          "bucket": "acme-prod-legacy-logs-2022",
+          "force_destroy": false
+        },
+        "after": null
+      }
+    }
+  ],
+  "configuration": {
+    "root_module": {
+      "resources": [
+        { "address": "aws_vpc.main", "depends_on": [] },
+        { "address": "aws_subnet.private", "depends_on": ["aws_vpc.main"] },
+        { "address": "aws_kms_key.rds_encryption", "depends_on": [] },
+        {
+          "address": "aws_db_instance.orders",
+          "depends_on": ["aws_subnet.private", "aws_kms_key.rds_encryption"]
+        },
+        {
+          "address": "aws_secretsmanager_secret.db_creds",
+          "depends_on": ["aws_db_instance.orders", "aws_kms_key.rds_encryption"]
+        },
+        {
+          "address": "aws_eks_node_group.workers",
+          "depends_on": ["aws_subnet.private", "aws_secretsmanager_secret.db_creds"]
+        },
+        {
+          "address": "aws_cloudwatch_metric_alarm.db_cpu_high",
+          "depends_on": ["aws_db_instance.orders"]
+        },
+        { "address": "aws_s3_bucket.legacy_logs", "depends_on": [] }
+      ]
+    }
+  }
+}

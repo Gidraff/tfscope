@@ -4,6 +4,10 @@ use std::fs;
 use std::io::{self, IsTerminal, Read};
 use std::path::PathBuf;
 
+mod graph;
+mod parser;
+mod tui;
+
 #[derive(Parser, Debug)]
 #[command(author, version, about)]
 struct Cli {
@@ -33,7 +37,16 @@ fn main() -> Result<()> {
         std::process::exit(1);
     };
 
-    println!("Loaded {} bytes of Terraform JSON. Ready to parse!", raw_json.len());
-    // Next: parse raw_json -> build petgraph -> launch tui::run()
+    let resources = parser::parse_terraform_json(&raw_json)?;
+    let graph = graph::DependencyGraph::new(resources);
+    if io::stdout().is_terminal() {
+        tui::run(graph)?;
+    } else {
+        println!(
+            "Parsed {} resources with {} dependency edges.",
+            graph.graph().node_count(),
+            graph.graph().edge_count()
+        );
+    }
     Ok(())
 }

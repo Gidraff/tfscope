@@ -1,0 +1,94 @@
+mod app;
+mod components;
+mod ui;
+
+use crate::graph::DependencyGraph;
+use color_eyre::Result;
+use crossterm::{
+    event::{self, Event, KeyCode},
+    execute,
+    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use ratatui::{backend::CrosstermBackend, Terminal};
+use std::io;
+use std::time::Duration;
+
+pub fn run(graph: DependencyGraph) -> Result<()> {
+    enable_raw_mode()?;
+    let terminal = match Terminal::new(CrosstermBackend::new(io::stdout())) {
+        Ok(terminal) => terminal,
+        Err(error) => {
+            disable_raw_mode()?;
+            return Err(error.into());
+        }
+    };
+    let mut session = TerminalSession {
+        terminal,
+        restored: false,
+    };
+    if let Err(error) = execute!(
+        session.terminal.backend_mut(),
+        EnterAlternateScreen,
+        crossterm::cursor::Hide
+    ) {
+        session.restore()?;
+        return Err(error.into());
+    }
+
+    let result = run_app(&mut session.terminal, app::App::new(graph));
+    let restore_result = session.restore();
+    result?;
+    restore_result
+}
+
+struct TerminalSession {
+    terminal: Terminal<CrosstermBackend<io::Stdout>>,
+    restored: bool,
+}
+
+impl TerminalSession {
+    fn restore(&mut self) -> Result<()> {
+        if self.restored {
+            return Ok(());
+        }
+
+        let screen_result = execute!(self.terminal.backend_mut(), LeaveAlternateScreen);
+        let cursor_result = self.terminal.show_cursor();
+        let raw_mode_result = disable_raw_mode();
+        self.restored = true;
+        screen_result?;
+        cursor_result?;
+        raw_mode_result?;
+        Ok(())
+    }
+}
+
+impl Drop for TerminalSession {
+    fn drop(&mut self) {
+        if !self.restored {
+            let _ = execute!(self.terminal.backend_mut(), LeaveAlternateScreen);
+            let _ = self.terminal.show_cursor();
+            let _ = disable_raw_mode();
+            self.restored = true;
+        }
+    }
+}
+
+fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: app::App) -> Result<()> {
+    loop {
+        terminal.draw(|frame| ui::draw(frame, &mut app))?;
+
+        if event::poll(Duration::from_millis(100))? {
+            if let Event::Key(key) = event::read()? {
+                match key.code {
+                    KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
+                    KeyCode::Down | KeyCode::Char('j') => app.select_next(),
+                    KeyCode::Up | KeyCode::Char('k') => app.select_previous(),
+                    KeyCode::Home => app.select_first(),
+                    KeyCode::End => app.select_last(),
+                    _ => {}
+                }
+            }
+        }
+    }
+}

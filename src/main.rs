@@ -1,0 +1,39 @@
+use clap::Parser;
+use color_eyre::Result;
+use std::fs;
+use std::io::{self, IsTerminal, Read};
+use std::path::PathBuf;
+
+#[derive(Parser, Debug)]
+#[command(author, version, about)]
+struct Cli {
+    /// Path to Terraform/OpenTofu plan.json or .tfstate file
+    #[arg(value_name = "FILE")]
+    file: Option<PathBuf>,
+
+    /// Launch with built-in sample infrastructure data
+    #[arg(long)]
+    demo: bool,
+}
+
+fn main() -> Result<()> {
+    color_eyre::install()?;
+    let cli = Cli::parse();
+
+    let raw_json = if cli.demo {
+        include_str!("../tests/fixtures/demo_plan.json").to_string()
+    } else if let Some(path) = cli.file {
+        fs::read_to_string(path)?
+    } else if !io::stdin().is_terminal() {
+        let mut buffer = String::new();
+        io::stdin().read_to_string(&mut buffer)?;
+        buffer
+    } else {
+        eprintln!("Error: Provide a file path, pipe JSON via stdin, or pass --demo.");
+        std::process::exit(1);
+    };
+
+    println!("Loaded {} bytes of Terraform JSON. Ready to parse!", raw_json.len());
+    // Next: parse raw_json -> build petgraph -> launch tui::run()
+    Ok(())
+}

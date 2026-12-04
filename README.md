@@ -28,6 +28,16 @@ cd tfscope
 cargo build --release
 ```
 
+### Homebrew (macOS & Linux)
+```bash
+brew install Gidraff/tap/tfscope
+```
+
+To upgrade to the latest release later:
+```bash
+brew upgrade tfscope
+```
+
 ## Quick Start
 
 Try `tfscope` immediately with the built-in multi-tier AWS sample plan:

@@ -45,11 +45,21 @@ pub struct ResourceNode {
 pub fn parse_terraform_json(raw: &str) -> Result<Vec<ResourceNode>> {
     if raw.trim().is_empty() {
         return Err(eyre!(
-            "No JSON input received. The command producing the input may have failed; check its stderr."
+            "No JSON data received from stdin or the input file (input is empty or whitespace-only). If piped, check the producing command's stderr."
         ));
     }
 
     let root: Value = serde_json::from_str(raw)?;
+
+    if root.get("backend").is_some()
+        && !root
+            .get("resources")
+            .is_some_and(serde_json::Value::is_array)
+    {
+        return Err(eyre!(
+            "This is a Terraform backend pointer file, not state data. Run `terraform state pull | tfscope` to load the actual state."
+        ));
+    }
 
     if root.get("resource_changes").is_some() || root.get("planned_values").is_some() {
         plan::parse_plan(&root)
@@ -67,10 +77,22 @@ mod tests {
     use super::parse_terraform_json;
 
     #[test]
-    fn empty_input_reports_a_helpful_error() {
-        let error = parse_terraform_json(" \n\t").unwrap_err();
+    fn empty_or_whitespace_input_reports_a_helpful_error() {
+        for input in ["", " \n\t"] {
+            let error = parse_terraform_json(input).unwrap_err();
 
-        assert!(error.to_string().contains("No JSON input received"));
-        assert!(error.to_string().contains("check its stderr"));
+            assert!(error.to_string().contains("No JSON data received"));
+            assert!(error.to_string().contains("stdin or the input file"));
+            assert!(error.to_string().contains("check the producing command"));
+        }
+    }
+
+    #[test]
+    fn backend_pointer_reports_how_to_pull_the_actual_state() {
+        let input = r#"{"version": 3, "backend": {"type": "gcs", "config": {}}}"#;
+        let error = parse_terraform_json(input).unwrap_err();
+
+        assert!(error.to_string().contains("backend pointer file"));
+        assert!(error.to_string().contains("terraform state pull | tfscope"));
     }
 }

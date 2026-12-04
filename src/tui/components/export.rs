@@ -1,3 +1,4 @@
+use crate::graph::SimulationResult;
 use crate::parser::{Action, ResourceNode};
 use crate::tui::app::BlastEntry;
 use crate::tui::components::diff_lines;
@@ -6,6 +7,7 @@ pub fn impact_report(
     resource: &ResourceNode,
     upstream: &[BlastEntry],
     downstream: &[BlastEntry],
+    simulation: Option<&SimulationResult>,
 ) -> String {
     let upstream = if upstream.is_empty() {
         "- None".to_owned()
@@ -39,8 +41,12 @@ pub fn impact_report(
         Action::Read => "<- Read",
         Action::NoOp => "No-op",
     };
+    let simulation = simulation
+        .filter(|result| !result.root_taints.is_empty() || !result.cascaded.is_empty())
+        .map(simulation_report)
+        .unwrap_or_default();
 
-    format!(
+    let mut report = format!(
         "# Terraform impact report\n\n\
          **Resource:** {}  \n\
          **Action:** `{}`\n\n\
@@ -54,6 +60,39 @@ pub fn impact_report(
         diff,
         upstream,
         downstream
+    );
+    if !simulation.is_empty() {
+        report.push('\n');
+        report.push_str(&simulation);
+    }
+    report
+}
+
+fn simulation_report(result: &SimulationResult) -> String {
+    let mut roots: Vec<_> = result.root_taints.iter().collect();
+    roots.sort();
+    let roots = roots
+        .into_iter()
+        .map(|address| format!("- {} (`-/+`)", markdown_code(address)))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let mut cascaded: Vec<_> = result.cascaded.iter().collect();
+    cascaded.sort();
+    let cascaded = if cascaded.is_empty() {
+        "- None".to_owned()
+    } else {
+        cascaded
+            .into_iter()
+            .map(|address| format!("- [ ] {} (`-/+`)", markdown_code(address)))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    format!(
+        "## Simulated taint / replace impact\n\n\
+         ### Tainted roots\n\n{roots}\n\n\
+         ### Cascaded downstream replacements\n\n{cascaded}\n"
     )
 }
 
@@ -102,7 +141,7 @@ mod tests {
             },
         ];
 
-        let report = impact_report(&resource, &upstream, &downstream);
+        let report = impact_report(&resource, &upstream, &downstream, None);
         assert!(report.contains("aws_db_instance.orders"));
         assert!(report.contains("~ Update"));
         assert!(report.contains("aws_subnet.private"));
@@ -110,5 +149,31 @@ mod tests {
         assert!(report.contains("[REDACTED]"));
         assert!(!report.contains("old-secret"));
         assert!(!report.contains("new-secret"));
+    }
+
+    #[test]
+    fn report_includes_simulated_roots_and_cascaded_impact() {
+        let resource = ResourceNode {
+            address: "root".to_owned(),
+            resource_type: "test_resource".to_owned(),
+            name: "root".to_owned(),
+            provider: "test".to_owned(),
+            action: Action::NoOp,
+            before: json!({}),
+            after: json!({}),
+            before_sensitive: json!({}),
+            after_sensitive: json!({}),
+            depends_on: Vec::new(),
+        };
+        let simulation = SimulationResult {
+            root_taints: std::collections::HashSet::from(["root".to_owned()]),
+            cascaded: std::collections::HashSet::from(["dependent".to_owned()]),
+        };
+
+        let report = impact_report(&resource, &[], &[], Some(&simulation));
+
+        assert!(report.contains("## Simulated taint / replace impact"));
+        assert!(report.contains("- `root` (`-/+`)"));
+        assert!(report.contains("- [ ] `dependent` (`-/+`)"));
     }
 }

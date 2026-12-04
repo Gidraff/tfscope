@@ -42,18 +42,35 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
 }
 
 fn draw_resources(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
+    let simulation = app.simulation_result();
     let items = app
         .visible_addresses()
         .iter()
         .filter_map(|address| app.graph.resource(address))
         .map(|resource| {
-            ListItem::new(Line::from(vec![
+            let mut spans = vec![
                 Span::styled(
                     format!("{} ", resource.action.symbol()),
                     action_style(&resource.action),
                 ),
                 Span::raw(resource.address.clone()),
-            ]))
+            ];
+            if simulation.root_taints.contains(&resource.address) {
+                spans.push(Span::styled(
+                    " [TAINT -/+]",
+                    Style::default()
+                        .fg(Color::Magenta)
+                        .add_modifier(Modifier::BOLD),
+                ));
+            } else if simulation.cascaded.contains(&resource.address) {
+                spans.push(Span::styled(
+                    " [CASCADE -/+]",
+                    Style::default()
+                        .fg(Color::Yellow)
+                        .add_modifier(Modifier::BOLD),
+                ));
+            }
+            ListItem::new(Line::from(spans))
         })
         .collect::<Vec<_>>();
 

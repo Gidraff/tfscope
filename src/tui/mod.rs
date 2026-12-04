@@ -5,7 +5,7 @@ mod ui;
 use crate::graph::DependencyGraph;
 use color_eyre::Result;
 use crossterm::{
-    event::{self, Event, KeyCode},
+    event::{self, Event, KeyCode, KeyModifiers},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
@@ -86,6 +86,14 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: app::
                     KeyCode::Up | KeyCode::Char('k') => app.select_previous(),
                     KeyCode::Home => app.select_first(),
                     KeyCode::End => app.select_last(),
+                    KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        app.scroll_diff_down(10)
+                    }
+                    KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                        app.scroll_diff_up(10)
+                    }
+                    KeyCode::Char('J') => app.scroll_diff_down(1),
+                    KeyCode::Char('K') => app.scroll_diff_up(1),
                     KeyCode::Char('s') => app.toggle_secrets(),
                     _ => {}
                 }

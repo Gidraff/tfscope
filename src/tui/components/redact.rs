@@ -69,13 +69,19 @@ mod tests {
                 "password": "do-not-show",
                 "host": "db.internal"
             },
-            "items": ["visible", "also-hidden"]
+            "items": [
+                {"token": "array-secret", "label": "visible"},
+                "also-hidden"
+            ]
         });
         let mask = json!({
             "database": {
                 "password": true
             },
-            "items": [false, true]
+            "items": [
+                {"token": true},
+                true
+            ]
         });
 
         assert_eq!(
@@ -85,7 +91,10 @@ mod tests {
                     "password": "[REDACTED]",
                     "host": "db.internal"
                 },
-                "items": ["visible", "[REDACTED]"]
+                "items": [
+                    {"token": "[REDACTED]", "label": "visible"},
+                    "[REDACTED]"
+                ]
             })
         );
     }

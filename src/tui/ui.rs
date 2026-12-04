@@ -28,7 +28,13 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
         .split(areas[1]);
 
     draw_resources(frame, app, panes[0]);
-    draw_diff(frame, app.selected_resource(), app.show_secrets, panes[1]);
+    draw_diff(
+        frame,
+        app.selected_resource(),
+        app.show_secrets,
+        app.diff_scroll,
+        panes[1],
+    );
     draw_blast_radius(frame, app, panes[2]);
     frame.render_widget(Paragraph::new(app.summary_header()), areas[0]);
     frame.render_widget(Paragraph::new(app.footer_text()), areas[2]);
@@ -68,6 +74,7 @@ fn draw_diff(
     frame: &mut Frame<'_>,
     resource: Option<&ResourceNode>,
     show_secrets: bool,
+    diff_scroll: u16,
     area: Rect,
 ) {
     let title = resource.map_or_else(
@@ -88,7 +95,8 @@ fn draw_diff(
     frame.render_widget(
         Paragraph::new(lines)
             .block(Block::default().title(title).borders(Borders::ALL))
-            .wrap(Wrap { trim: false }),
+            .wrap(Wrap { trim: false })
+            .scroll((diff_scroll, 0)),
         area,
     );
 }

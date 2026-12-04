@@ -1,4 +1,4 @@
-use crate::parser::ResourceNode;
+use crate::parser::{Action, ResourceNode};
 use crate::tui::components::redact_sensitive;
 use ratatui::{
     style::{Color, Style},
@@ -8,6 +8,18 @@ use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
 
 pub fn diff_lines(resource: &ResourceNode, show_secrets: bool) -> Vec<Line<'static>> {
+    if resource.action == Action::NoOp {
+        let after = if show_secrets {
+            resource.after.clone()
+        } else {
+            redact_sensitive(&resource.after, &resource.after_sensitive)
+        };
+        return pretty_json(&after)
+            .lines()
+            .map(|line| Line::from(line.to_owned()))
+            .collect();
+    }
+
     if resource.before == resource.after {
         return vec![Line::from("No attribute changes.")];
     }
@@ -173,5 +185,25 @@ mod tests {
             .join("\n");
         assert!(rendered.contains("old-password"));
         assert!(rendered.contains("new-password"));
+    }
+
+    #[test]
+    fn no_op_resources_show_current_attributes_with_secrets_masked() {
+        let mut resource = resource(
+            json!({"config": {"password": "dont-show", "region": "west"}}),
+            json!({"config": {"password": "dont-show", "region": "west"}}),
+            json!({"config": {"password": true}}),
+            json!({"config": {"password": true}}),
+        );
+        resource.action = Action::NoOp;
+
+        let rendered = diff_lines(&resource, false)
+            .into_iter()
+            .map(|line| line.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered.contains("west"));
+        assert!(rendered.contains("[REDACTED]"));
+        assert!(!rendered.contains("dont-show"));
     }
 }

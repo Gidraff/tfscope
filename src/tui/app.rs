@@ -7,6 +7,7 @@ pub struct App {
     pub source_name: String,
     pub action_counts: ActionCounts,
     pub show_secrets: bool,
+    pub diff_scroll: u16,
     addresses: Vec<String>,
     selected: usize,
     pub list_state: ListState,
@@ -45,6 +46,7 @@ impl App {
             source_name: source_name.into(),
             action_counts,
             show_secrets: false,
+            diff_scroll: 0,
             addresses,
             selected: 0,
             list_state,
@@ -85,6 +87,14 @@ impl App {
         self.show_secrets = !self.show_secrets;
     }
 
+    pub fn scroll_diff_down(&mut self, amount: u16) {
+        self.diff_scroll = self.diff_scroll.saturating_add(amount);
+    }
+
+    pub fn scroll_diff_up(&mut self, amount: u16) {
+        self.diff_scroll = self.diff_scroll.saturating_sub(amount);
+    }
+
     pub fn summary_header(&self) -> String {
         let counts = &self.action_counts;
         format!(
@@ -100,7 +110,7 @@ impl App {
 
     pub fn footer_text(&self) -> String {
         format!(
-            "j/k: nav • /: filter • 1-4: actions • s: secrets [{}] • e: export • q: quit",
+            "j/k: nav • J/K: diff • /: filter • 1-4: actions • s: secrets [{}] • e: export • q: quit",
             if self.show_secrets {
                 "REVEALED"
             } else {
@@ -110,6 +120,7 @@ impl App {
     }
 
     fn sync_selection(&mut self) {
+        self.diff_scroll = 0;
         self.list_state
             .select((!self.addresses.is_empty()).then_some(self.selected));
     }
@@ -163,6 +174,20 @@ mod tests {
         app.select_previous();
         app.select_last();
         assert!(app.selected_resource().is_none());
+    }
+
+    #[test]
+    fn diff_scroll_saturates_and_resets_when_selection_changes() {
+        let graph = DependencyGraph::new(vec![resource("first"), resource("second")]);
+        let mut app = App::new(graph, "test.json");
+
+        app.scroll_diff_up(1);
+        assert_eq!(app.diff_scroll, 0);
+        app.scroll_diff_down(12);
+        app.scroll_diff_up(5);
+        assert_eq!(app.diff_scroll, 7);
+        app.select_next();
+        assert_eq!(app.diff_scroll, 0);
     }
 
     #[test]

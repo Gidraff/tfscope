@@ -1,11 +1,11 @@
-use crate::graph::DependencyGraph;
+use crate::graph::{DependencyGraph, SimulationResult};
 use crate::parser::{Action, ResourceNode};
 use nucleo_matcher::{
     pattern::{CaseMatching, Normalization, Pattern},
     Config, Matcher, Utf32Str,
 };
 use ratatui::widgets::ListState;
-use std::{fs, time::Instant};
+use std::{collections::HashSet, fs, time::Instant};
 
 use color_eyre::{eyre::eyre, Result};
 
@@ -36,6 +36,7 @@ pub struct App {
     pub search_query: String,
     pub search_active: bool,
     pub action_filters: [bool; 4],
+    pub simulated_taints: HashSet<String>,
     export_status: Option<(String, Instant)>,
     addresses: Vec<String>,
     visible_addresses: Vec<String>,
@@ -90,6 +91,7 @@ impl App {
             search_query: String::new(),
             search_active: false,
             action_filters: [false; 4],
+            simulated_taints: HashSet::new(),
             export_status: None,
             selected: 0,
             blast_selected: 0,
@@ -176,7 +178,13 @@ impl App {
         let resource = self
             .selected_resource()
             .ok_or_else(|| eyre!("Cannot export impact report: no resource is selected"))?;
-        let report = impact_report(resource, &self.upstream_entries, &self.downstream_entries);
+        let simulation = (!self.simulated_taints.is_empty()).then(|| self.simulation_result());
+        let report = impact_report(
+            resource,
+            &self.upstream_entries,
+            &self.downstream_entries,
+            simulation.as_ref(),
+        );
         let path = "tfscope-impact.md";
         fs::write(path, report)?;
         self.export_status = Some((format!("Exported blast radius to {path}"), Instant::now()));
@@ -273,6 +281,26 @@ impl App {
         self.show_secrets = !self.show_secrets;
     }
 
+    pub fn toggle_simulated_taint(&mut self) {
+        let Some(address) = self
+            .selected_resource()
+            .map(|resource| resource.address.clone())
+        else {
+            return;
+        };
+        if !self.simulated_taints.insert(address.clone()) {
+            self.simulated_taints.remove(&address);
+        }
+    }
+
+    pub fn clear_simulated_taints(&mut self) {
+        self.simulated_taints.clear();
+    }
+
+    pub fn simulation_result(&self) -> SimulationResult {
+        self.graph.simulate_taints(&self.simulated_taints)
+    }
+
     pub fn scroll_diff_down(&mut self, amount: u16) {
         self.diff_scroll = self.diff_scroll.saturating_add(amount);
     }
@@ -349,7 +377,7 @@ impl App {
 
     pub fn summary_header(&self) -> String {
         let counts = &self.action_counts;
-        format!(
+        let mut summary = format!(
             "tfscope • {} | +{} create  ~{} update  -{} delete  -/+{} replace  ({} no-op)",
             self.source_name,
             counts.create,
@@ -357,7 +385,14 @@ impl App {
             counts.delete,
             counts.replace,
             counts.no_op
-        )
+        );
+        if !self.simulated_taints.is_empty() {
+            summary.push_str(&format!(
+                " | SIM: {} affected (D to clear)",
+                self.simulation_result().affected_count()
+            ));
+        }
+        summary
     }
 
     pub fn footer_text(&self) -> String {
@@ -370,7 +405,7 @@ impl App {
             return format!("Search: /{} • Enter: apply • Esc: clear", self.search_query);
         }
         format!(
-            "j/k: nav • Tab/h/l: pane • Enter: jump • J/K: diff • /: filter • 1-4: actions • s: secrets [{}] • e: export • q: quit",
+            "j/k: nav • Tab/h/l: pane • Enter: jump • J/K: diff • /: filter • 1-4: actions • d: sim taint • D: clear • s: secrets [{}] • e: export • q: quit",
             if self.show_secrets {
                 "REVEALED"
             } else {
@@ -614,5 +649,29 @@ mod tests {
         app.select_next();
         app.select_previous();
         assert!(app.list_state.selected().is_none());
+    }
+
+    #[test]
+    fn simulated_taints_toggle_and_clear_with_the_selected_resource() {
+        let graph = DependencyGraph::new(vec![
+            resource_with_dependencies("root", Action::NoOp, &[]),
+            resource_with_dependencies("dependent", Action::NoOp, &["root"]),
+        ]);
+        let mut app = App::new(graph, "state.json");
+
+        app.toggle_simulated_taint();
+        assert!(app.simulated_taints.contains("root"));
+        assert!(app
+            .summary_header()
+            .contains("SIM: 2 affected (D to clear)"));
+        assert!(app.footer_text().contains("d: sim taint"));
+
+        app.toggle_simulated_taint();
+        assert!(app.simulated_taints.is_empty());
+        assert!(!app.summary_header().contains("SIM:"));
+
+        app.toggle_simulated_taint();
+        app.clear_simulated_taints();
+        assert!(app.simulated_taints.is_empty());
     }
 }

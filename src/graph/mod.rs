@@ -1,3 +1,3 @@
 mod builder;
 
-pub use builder::DependencyGraph;
+pub use builder::{DependencyGraph, SimulationResult};

@@ -5,6 +5,18 @@ use petgraph::{
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct SimulationResult {
+    pub root_taints: HashSet<String>,
+    pub cascaded: HashSet<String>,
+}
+
+impl SimulationResult {
+    pub fn affected_count(&self) -> usize {
+        self.root_taints.len() + self.cascaded.len()
+    }
+}
+
 /// A Terraform dependency graph with edges directed from dependencies to dependents.
 #[derive(Debug, Default)]
 pub struct DependencyGraph {
@@ -85,6 +97,30 @@ impl DependencyGraph {
     /// Returns the selected resource at depth zero and downstream dependents by BFS depth.
     pub fn blast_radius(&self, address: &str) -> Vec<(usize, &ResourceNode)> {
         self.traverse(address, Direction::Outgoing)
+    }
+
+    /// Simulates replacements for tainted roots and all transitively dependent resources.
+    pub fn simulate_taints(&self, tainted: &HashSet<String>) -> SimulationResult {
+        let root_taints: HashSet<_> = tainted
+            .iter()
+            .filter(|address| self.address_to_index.contains_key(*address))
+            .cloned()
+            .collect();
+        let mut cascaded = HashSet::new();
+
+        for root in &root_taints {
+            for (depth, resource) in self.blast_radius(root) {
+                if depth > 0 {
+                    cascaded.insert(resource.address.clone());
+                }
+            }
+        }
+        cascaded.retain(|address| !root_taints.contains(address));
+
+        SimulationResult {
+            root_taints,
+            cascaded,
+        }
     }
 
     /// Returns transitive dependencies in BFS order, excluding the selected resource.
@@ -258,5 +294,39 @@ mod tests {
             .map(|(depth, resource)| (*depth, resource.address.as_str()))
             .collect();
         assert_eq!(entries, [(1, "branch.a"), (1, "branch.b"), (2, "root")]);
+    }
+
+    #[test]
+    fn simulated_taint_cascades_through_multiple_dependency_hops() {
+        let graph = DependencyGraph::new(vec![
+            resource("root", &[]),
+            resource("middle", &["root"]),
+            resource("leaf", &["middle"]),
+            resource("unrelated", &[]),
+        ]);
+        let tainted = HashSet::from(["root".to_owned()]);
+
+        let result = graph.simulate_taints(&tainted);
+
+        assert_eq!(result.root_taints, HashSet::from(["root".to_owned()]));
+        assert_eq!(
+            result.cascaded,
+            HashSet::from(["middle".to_owned(), "leaf".to_owned()])
+        );
+        assert_eq!(result.affected_count(), 3);
+    }
+
+    #[test]
+    fn empty_simulated_taints_clear_all_results() {
+        let graph = DependencyGraph::new(vec![
+            resource("root", &[]),
+            resource("dependent", &["root"]),
+        ]);
+
+        let result = graph.simulate_taints(&HashSet::new());
+
+        assert!(result.root_taints.is_empty());
+        assert!(result.cascaded.is_empty());
+        assert_eq!(result.affected_count(), 0);
     }
 }

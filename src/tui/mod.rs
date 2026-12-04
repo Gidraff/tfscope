@@ -128,6 +128,8 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: app::
                     KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                         app.scroll_diff_down(10)
                     }
+                    KeyCode::Char('d') => app.toggle_simulated_taint(),
+                    KeyCode::Char('D') => app.clear_simulated_taints(),
                     KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                         app.scroll_diff_up(10)
                     }

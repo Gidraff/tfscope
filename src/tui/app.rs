@@ -1,5 +1,9 @@
 use crate::graph::DependencyGraph;
-use crate::parser::ResourceNode;
+use crate::parser::{Action, ResourceNode};
+use nucleo_matcher::{
+    pattern::{CaseMatching, Normalization, Pattern},
+    Config, Matcher, Utf32Str,
+};
 use ratatui::widgets::ListState;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,7 +28,13 @@ pub struct App {
     pub focused_pane: FocusPane,
     pub upstream_entries: Vec<BlastEntry>,
     pub downstream_entries: Vec<BlastEntry>,
+    pub search_query: String,
+    pub search_active: bool,
+    pub action_filters: [bool; 4],
     addresses: Vec<String>,
+    visible_addresses: Vec<String>,
+    matcher: Matcher,
+    match_buffer: Vec<char>,
     selected: usize,
     blast_selected: usize,
     pub list_state: ListState,
@@ -67,7 +77,13 @@ impl App {
             focused_pane: FocusPane::Resources,
             upstream_entries: Vec::new(),
             downstream_entries: Vec::new(),
+            visible_addresses: addresses.clone(),
             addresses,
+            matcher: Matcher::new(Config::DEFAULT.match_paths()),
+            match_buffer: Vec::new(),
+            search_query: String::new(),
+            search_active: false,
+            action_filters: [false; 4],
             selected: 0,
             blast_selected: 0,
             list_state,
@@ -77,14 +93,143 @@ impl App {
     }
 
     pub fn selected_resource(&self) -> Option<&ResourceNode> {
-        self.addresses
+        self.visible_addresses
             .get(self.selected)
             .and_then(|address| self.graph.resource(address))
     }
 
+    pub fn visible_addresses(&self) -> &[String] {
+        &self.visible_addresses
+    }
+
+    pub fn resources_title(&self) -> String {
+        let action_filter = self
+            .action_filter_label()
+            .map(|label| format!(" [filter: {label}]"))
+            .unwrap_or_default();
+        let search = if self.search_query.is_empty() {
+            String::new()
+        } else {
+            format!(" /{}", self.search_query)
+        };
+        format!(
+            " Resources ({}/{}){action_filter}{search} ",
+            self.visible_addresses.len(),
+            self.addresses.len()
+        )
+    }
+
+    pub fn begin_search(&mut self) {
+        self.search_active = true;
+    }
+
+    pub fn finish_search(&mut self) {
+        self.search_active = false;
+    }
+
+    pub fn append_search_char(&mut self, character: char) {
+        self.search_query.push(character);
+        self.refresh_visible_addresses();
+    }
+
+    pub fn backspace_search(&mut self) {
+        self.search_query.pop();
+        self.refresh_visible_addresses();
+    }
+
+    pub fn cancel_search(&mut self) {
+        self.search_query.clear();
+        self.search_active = false;
+        self.reset_action_filters();
+    }
+
+    pub fn toggle_action_filter(&mut self, index: usize) {
+        if let Some(filter) = self.action_filters.get_mut(index) {
+            *filter = !*filter;
+            self.refresh_visible_addresses();
+        }
+    }
+
+    pub fn reset_action_filters(&mut self) {
+        self.action_filters = [false; 4];
+        self.refresh_visible_addresses();
+    }
+
+    pub fn reset_all_filters(&mut self) {
+        self.search_query.clear();
+        self.search_active = false;
+        self.reset_action_filters();
+    }
+
+    pub fn has_action_filters(&self) -> bool {
+        self.action_filters.iter().any(|&active| active)
+    }
+
+    fn action_filter_label(&self) -> Option<String> {
+        let labels = [
+            (self.action_filters[0], Action::Create.symbol()),
+            (self.action_filters[1], Action::Update.symbol()),
+            (self.action_filters[2], Action::Delete.symbol()),
+            (self.action_filters[3], Action::Replace.symbol()),
+        ];
+        let active = labels
+            .into_iter()
+            .filter_map(|(active, symbol)| active.then_some(symbol))
+            .collect::<Vec<_>>();
+        (!active.is_empty()).then(|| active.join(","))
+    }
+
+    fn refresh_visible_addresses(&mut self) {
+        let previously_selected = self
+            .selected_resource()
+            .map(|resource| resource.address.clone());
+        let pattern = (!self.search_query.is_empty()).then(|| {
+            Pattern::parse(
+                &self.search_query,
+                CaseMatching::Ignore,
+                Normalization::Smart,
+            )
+        });
+        let mut matches = Vec::new();
+
+        for address in &self.addresses {
+            let Some(resource) = self.graph.resource(address) else {
+                continue;
+            };
+            if !Self::matches_action_filters(&resource.action, &self.action_filters) {
+                continue;
+            }
+
+            let score = if let Some(pattern) = &pattern {
+                let haystack = format!("{} {}", resource.address, resource.resource_type);
+                let haystack = Utf32Str::new(&haystack, &mut self.match_buffer);
+                let Some(score) = pattern.score(haystack, &mut self.matcher) else {
+                    continue;
+                };
+                score
+            } else {
+                0
+            };
+            matches.push((address.clone(), score));
+        }
+
+        if pattern.is_some() {
+            matches.sort_by(|left, right| right.1.cmp(&left.1));
+        }
+        self.visible_addresses = matches.into_iter().map(|(address, _)| address).collect();
+        self.selected = previously_selected
+            .and_then(|address| {
+                self.visible_addresses
+                    .iter()
+                    .position(|candidate| candidate == &address)
+            })
+            .unwrap_or(0);
+        self.sync_selection();
+    }
+
     pub fn select_next(&mut self) {
-        if !self.addresses.is_empty() {
-            self.selected = (self.selected + 1).min(self.addresses.len() - 1);
+        if !self.visible_addresses.is_empty() {
+            self.selected = (self.selected + 1).min(self.visible_addresses.len() - 1);
             self.sync_selection();
         }
     }
@@ -100,8 +245,8 @@ impl App {
     }
 
     pub fn select_last(&mut self) {
-        if !self.addresses.is_empty() {
-            self.selected = self.addresses.len() - 1;
+        if !self.visible_addresses.is_empty() {
+            self.selected = self.visible_addresses.len() - 1;
             self.sync_selection();
         }
     }
@@ -157,19 +302,26 @@ impl App {
 
     pub fn jump_to_selected_blast(&mut self) {
         let address = if self.blast_selected < self.upstream_entries.len() {
-            Some(self.upstream_entries[self.blast_selected].address.as_str())
+            Some(self.upstream_entries[self.blast_selected].address.clone())
         } else {
             self.downstream_entries
                 .get(self.blast_selected - self.upstream_entries.len())
-                .map(|entry| entry.address.as_str())
+                .map(|entry| entry.address.clone())
         };
         let Some(address) = address else {
             return;
         };
-        if let Some(selected) = self
-            .addresses
+        if !self
+            .visible_addresses
             .iter()
-            .position(|candidate| candidate == address)
+            .any(|candidate| candidate == &address)
+        {
+            self.reset_all_filters();
+        }
+        if let Some(selected) = self
+            .visible_addresses
+            .iter()
+            .position(|candidate| candidate == &address)
         {
             self.selected = selected;
             self.focused_pane = FocusPane::Resources;
@@ -191,6 +343,9 @@ impl App {
     }
 
     pub fn footer_text(&self) -> String {
+        if self.search_active {
+            return format!("Search: /{} • Enter: apply • Esc: clear", self.search_query);
+        }
         format!(
             "j/k: nav • Tab/h/l: pane • Enter: jump • J/K: diff • /: filter • 1-4: actions • s: secrets [{}] • e: export • q: quit",
             if self.show_secrets {
@@ -205,12 +360,25 @@ impl App {
         self.diff_scroll = 0;
         self.refresh_blast_entries();
         self.list_state
-            .select((!self.addresses.is_empty()).then_some(self.selected));
+            .select((!self.visible_addresses.is_empty()).then_some(self.selected));
+    }
+
+    fn matches_action_filters(action: &Action, filters: &[bool; 4]) -> bool {
+        if !filters.iter().any(|&active| active) {
+            return true;
+        }
+        match action {
+            Action::Create => filters[0],
+            Action::Update => filters[1],
+            Action::Delete => filters[2],
+            Action::Replace => filters[3],
+            Action::NoOp | Action::Read => false,
+        }
     }
 
     fn refresh_blast_entries(&mut self) {
         self.blast_selected = 0;
-        let Some(address) = self.addresses.get(self.selected).cloned() else {
+        let Some(address) = self.visible_addresses.get(self.selected).cloned() else {
             self.upstream_entries.clear();
             self.downstream_entries.clear();
             return;
@@ -255,9 +423,18 @@ mod tests {
         action: Action,
         depends_on: &[&str],
     ) -> ResourceNode {
+        resource_with_type(address, "test_resource", action, depends_on)
+    }
+
+    fn resource_with_type(
+        address: &str,
+        resource_type: &str,
+        action: Action,
+        depends_on: &[&str],
+    ) -> ResourceNode {
         ResourceNode {
             address: address.to_owned(),
-            resource_type: "test_resource".to_owned(),
+            resource_type: resource_type.to_owned(),
             name: address.to_owned(),
             provider: "test".to_owned(),
             action,
@@ -349,5 +526,70 @@ mod tests {
         app.jump_to_selected_blast();
         assert_eq!(app.selected_resource().unwrap().address, "dependent");
         assert_eq!(app.focused_pane, FocusPane::Resources);
+    }
+
+    #[test]
+    fn fuzzy_search_matches_resource_types_and_clears_safely() {
+        let graph = DependencyGraph::new(vec![
+            resource_with_type("module.app.service", "aws_instance", Action::Update, &[]),
+            resource_with_type("aws_s3_bucket.logs", "aws_s3_bucket", Action::Delete, &[]),
+        ]);
+        let mut app = App::new(graph, "test.json");
+
+        app.begin_search();
+        for character in "instance".chars() {
+            app.append_search_char(character);
+        }
+        assert_eq!(app.visible_addresses(), &["module.app.service".to_owned()]);
+        assert_eq!(
+            app.selected_resource().unwrap().address,
+            "module.app.service"
+        );
+
+        app.cancel_search();
+        assert!(!app.search_active);
+        assert!(app.search_query.is_empty());
+        assert_eq!(app.visible_addresses().len(), 2);
+    }
+
+    #[test]
+    fn action_filters_combine_and_reset_selection_bounds() {
+        let graph = DependencyGraph::new(vec![
+            resource_with_action("create", Action::Create),
+            resource_with_action("update", Action::Update),
+            resource_with_action("delete", Action::Delete),
+            resource_with_action("replace", Action::Replace),
+            resource("noop"),
+        ]);
+        let mut app = App::new(graph, "test.json");
+
+        app.select_last();
+        app.toggle_action_filter(0);
+        assert_eq!(app.visible_addresses(), &["create".to_owned()]);
+        assert_eq!(app.selected_resource().unwrap().address, "create");
+        app.toggle_action_filter(2);
+        assert_eq!(
+            app.visible_addresses(),
+            &["create".to_owned(), "delete".to_owned()]
+        );
+        assert!(app.resources_title().contains("[filter: +,-]"));
+        app.reset_action_filters();
+        assert_eq!(app.visible_addresses().len(), 5);
+    }
+
+    #[test]
+    fn no_matches_leave_selection_empty_and_navigation_safe() {
+        let graph = DependencyGraph::new(vec![resource("one"), resource("two")]);
+        let mut app = App::new(graph, "test.json");
+
+        app.begin_search();
+        for character in "missing".chars() {
+            app.append_search_char(character);
+        }
+        assert!(app.visible_addresses().is_empty());
+        assert!(app.selected_resource().is_none());
+        app.select_next();
+        app.select_previous();
+        assert!(app.list_state.selected().is_none());
     }
 }

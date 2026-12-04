@@ -80,8 +80,29 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: app::
 
         if event::poll(Duration::from_millis(100))? {
             if let Event::Key(key) = event::read()? {
+                if app.search_active {
+                    match key.code {
+                        KeyCode::Esc => app.cancel_search(),
+                        KeyCode::Enter => app.finish_search(),
+                        KeyCode::Backspace => app.backspace_search(),
+                        KeyCode::Char(character) => app.append_search_char(character),
+                        _ => {}
+                    }
+                    continue;
+                }
+
                 match key.code {
-                    KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
+                    KeyCode::Char('q') => return Ok(()),
+                    KeyCode::Esc if app.has_action_filters() || !app.search_query.is_empty() => {
+                        app.reset_all_filters()
+                    }
+                    KeyCode::Esc => return Ok(()),
+                    KeyCode::Char('/') => app.begin_search(),
+                    KeyCode::Char('0') => app.reset_all_filters(),
+                    KeyCode::Char('1') => app.toggle_action_filter(0),
+                    KeyCode::Char('2') => app.toggle_action_filter(1),
+                    KeyCode::Char('3') => app.toggle_action_filter(2),
+                    KeyCode::Char('4') => app.toggle_action_filter(3),
                     KeyCode::Tab | KeyCode::Char('l') => app.focus_next(),
                     KeyCode::BackTab | KeyCode::Char('h') => app.focus_previous(),
                     KeyCode::Enter if app.focused_pane == app::FocusPane::BlastRadius => {

@@ -43,8 +43,9 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
 
 fn draw_resources(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let items = app
-        .graph
-        .resources()
+        .visible_addresses()
+        .iter()
+        .filter_map(|address| app.graph.resource(address))
         .map(|resource| {
             ListItem::new(Line::from(vec![
                 Span::styled(
@@ -59,7 +60,7 @@ fn draw_resources(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let list = List::new(items)
         .block(
             Block::default()
-                .title(format!(" Resources ({}) ", app.graph.graph().node_count()))
+                .title(app.resources_title())
                 .borders(Borders::ALL)
                 .border_style(focus_border(app.focused_pane == FocusPane::Resources)),
         )

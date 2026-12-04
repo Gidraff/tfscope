@@ -18,12 +18,12 @@ Reading a 2,000-line `terraform plan` JSON output or tracing downstream dependen
 
 ### From Source (Cargo)
 ```bash
-cargo install --git https://github.com
+cargo install --git https://github.com/Gidraff/tfscope
 ```
 
 ### Build Locally
 ```bash
-git clone https://github.com.git
+https://github.com/Gidraff/tfscope.git
 cd tfscope
 cargo build --release
 ```

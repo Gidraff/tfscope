@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: Format, test, and build
+  format:
+    name: Formatting
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -24,8 +24,36 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+  test:
+    name: Unit tests
+    needs: format
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore Rust build cache
+        uses: Swatinem/rust-cache@v2
+
       - name: Run unit tests
         run: cargo test --locked
+
+  build:
+    name: Release build
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore Rust build cache
+        uses: Swatinem/rust-cache@v2
 
       - name: Build release binary
         run: cargo build --locked --release

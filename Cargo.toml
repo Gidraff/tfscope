@@ -1,6 +1,6 @@
 [package]
 name = "tfscope"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Interactive TUI for exploring Terraform/OpenTofu plans, state, and blast radius"
 license = "MIT"

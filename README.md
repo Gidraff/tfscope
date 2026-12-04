@@ -12,6 +12,10 @@ Reading a 2,000-line `terraform plan` JSON output or tracing downstream dependen
 * **Topological Blast-Radius Tree:** Powered by `petgraph`, visualizing both upstream dependencies (`depends_on`) and cascading downstream impacts in topological depth order.
 * **Secret-Safe Diff & State Inspector:** Automatically masks `before_sensitive` and `after_sensitive` fields as `[REDACTED]` by default, with a single-key toggle (`s`) to reveal when needed.
 * **Instant Fuzzy Search & Action Filters:** Filter hundreds of resources in milliseconds using `nucleo-matcher` (`/`) or isolate `create`, `update`, `delete`, and `replace` actions (`1`–`4`).
+* **Interactive What-If Taint Simulator (`d` / `D`):** Simulate replacing any resource, including no-op plan resources and `.tfstate` nodes, and highlight cascading downstream impacts with `[TAINT -/+]` and `[CASCADE -/+]`.
+* **Live File Watching (`--watch` / `-w`):** Keep `tfscope` open in a split pane and automatically reload when a plan JSON or `.tfstate` file changes on disk.
+* **Collapsible Module-Grouped Tree (`m`):** Group resources by Terraform module prefix (`root`, `module.*`) and fold or expand module groups.
+* **Actionable Input Errors:** Get clear guidance for empty input and `.terraform/terraform.tfstate` backend pointer files, including the `terraform state pull | tfscope` workflow.
 * **One-Key PR Checklist Export:** Press `e` to export a Markdown impact checklist (`tfscope-impact.md`)—with secrets strictly redacted—ready to paste into GitHub/GitLab PR descriptions.
 
 ## Installation
@@ -53,6 +57,11 @@ terraform plan -out=tfplan
 terraform show -json tfplan | tfscope
 ```
 
+**Watch a saved plan or state file for updates:**
+```bash
+tfscope --watch plan.json
+```
+
 **Open a saved plan JSON or state file directly:**
 ```bash
 tfscope plan.json
@@ -65,12 +74,16 @@ tfscope terraform.tfstate
 | :--- | :--- |
 | `j` / `k` or `↑` / `↓` | Navigate resource list |
 | `Tab` / `h` / `l` | Switch focus between panes |
-| `Enter` | Jump to selected node in Blast Radius pane |
+| `Enter` | Toggle selected module in module view, or jump to selected node in Blast Radius pane |
+| `Space` | Expand or collapse selected module in module view |
 | `Ctrl+d` / `Ctrl+u` | Scroll Diff / Attribute pane |
 | `/` | Fuzzy search resources by address or type |
 | `1` / `2` / `3` / `4` | Filter by action (`+` Create, `~` Update, `-` Delete, `-/+` Replace) |
 | `0` / `Esc` | Reset active filters / exit search |
 | `s` | Toggle sensitive value redaction (`[MASKED]` / `[REVEALED]`) |
+| `d` / `D` | Toggle simulated taint on selected resource / clear all simulated taints |
+| `m` | Toggle module-grouped tree view |
+| `c` / `C` | Collapse all modules / expand all modules |
 | `e` | Export selected blast radius to `tfscope-impact.md` |
 | `q` | Quit |
 

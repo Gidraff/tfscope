@@ -33,11 +33,34 @@ Sleep 1.5s
 Type "s"
 Sleep 800ms
 
-# 4. Filter by destructive/replace actions ('4')
+# 4. Find a root resource and simulate its cascading replacement
+Type "/"
+Type "aws_vpc.main"
+Enter
+Sleep 700ms
+Escape
+Sleep 500ms
+Type "d"
+Sleep 1.5s
+Type "D"
+Sleep 800ms
+
+# 5. Show the module-grouped tree and collapse/expand the root group
+Type "m"
+Sleep 800ms
+Up
+Type " "
+Sleep 800ms
+Type " "
+Sleep 800ms
+Type "m"
+Sleep 800ms
+
+# 6. Filter by destructive/replace actions ('4')
 Type "4"
 Sleep 1.5s
 
-# 5. Reset filters ('0') and use fuzzy search ('/')
+# 7. Reset filters ('0') and use fuzzy search ('/')
 Type "0"
 Sleep 600ms
 Type "/"
@@ -47,7 +70,7 @@ Sleep 1s
 Enter
 Sleep 1.2s
 
-# 6. Clear search ('Esc') and export PR impact checklist ('e')
+# 8. Clear search ('Esc') and export PR impact checklist ('e')
 Escape
 Sleep 600ms
 Type "e"

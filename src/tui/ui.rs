@@ -1,5 +1,5 @@
 use crate::parser::{Action, ResourceNode};
-use crate::tui::app::{App, BlastEntry, FocusPane};
+use crate::tui::app::{App, BlastEntry, FocusPane, ResourceListRow};
 use crate::tui::components::diff_lines;
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
@@ -44,33 +44,49 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
 fn draw_resources(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let simulation = app.simulation_result();
     let items = app
-        .visible_addresses()
+        .visible_rows()
         .iter()
-        .filter_map(|address| app.graph.resource(address))
-        .map(|resource| {
-            let mut spans = vec![
-                Span::styled(
-                    format!("{} ", resource.action.symbol()),
-                    action_style(&resource.action),
-                ),
-                Span::raw(resource.address.clone()),
-            ];
-            if simulation.root_taints.contains(&resource.address) {
-                spans.push(Span::styled(
-                    " [TAINT -/+]",
+        .filter_map(|row| match row {
+            ResourceListRow::ModuleHeader {
+                module,
+                collapsed,
+                action_summary,
+            } => {
+                let marker = if *collapsed { "▸" } else { "▾" };
+                Some(ListItem::new(Line::from(Span::styled(
+                    format!("{marker} {module} ({action_summary})"),
                     Style::default()
-                        .fg(Color::Magenta)
+                        .fg(Color::Cyan)
                         .add_modifier(Modifier::BOLD),
-                ));
-            } else if simulation.cascaded.contains(&resource.address) {
-                spans.push(Span::styled(
-                    " [CASCADE -/+]",
-                    Style::default()
-                        .fg(Color::Yellow)
-                        .add_modifier(Modifier::BOLD),
-                ));
+                ))))
             }
-            ListItem::new(Line::from(spans))
+            ResourceListRow::Resource { address, indented } => {
+                let resource = app.graph.resource(address)?;
+                let mut spans = vec![
+                    Span::raw(if *indented { "  " } else { "" }),
+                    Span::styled(
+                        format!("{} ", resource.action.symbol()),
+                        action_style(&resource.action),
+                    ),
+                    Span::raw(resource.address.clone()),
+                ];
+                if simulation.root_taints.contains(&resource.address) {
+                    spans.push(Span::styled(
+                        " [TAINT -/+]",
+                        Style::default()
+                            .fg(Color::Magenta)
+                            .add_modifier(Modifier::BOLD),
+                    ));
+                } else if simulation.cascaded.contains(&resource.address) {
+                    spans.push(Span::styled(
+                        " [CASCADE -/+]",
+                        Style::default()
+                            .fg(Color::Yellow)
+                            .add_modifier(Modifier::BOLD),
+                    ));
+                }
+                Some(ListItem::new(Line::from(spans)))
+            }
         })
         .collect::<Vec<_>>();
 

@@ -5,10 +5,11 @@ use nucleo_matcher::{
     Config, Matcher, Utf32Str,
 };
 use ratatui::widgets::ListState;
+use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{collections::HashSet, fs, time::Instant};
 
-use color_eyre::{eyre::eyre, Result};
+use color_eyre::Result;
 
 use crate::tui::components::impact_report;
 
@@ -25,6 +26,25 @@ pub struct BlastEntry {
     pub depth: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResourceListRow {
+    ModuleHeader {
+        module: String,
+        collapsed: bool,
+        action_summary: String,
+    },
+    Resource {
+        address: String,
+        indented: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SelectionKey {
+    Module(String),
+    Resource(String),
+}
+
 pub struct App {
     pub graph: DependencyGraph,
     pub source_name: String,
@@ -38,12 +58,15 @@ pub struct App {
     pub search_active: bool,
     pub action_filters: [bool; 4],
     pub simulated_taints: HashSet<String>,
+    pub group_by_module: bool,
+    pub collapsed_modules: HashSet<String>,
     export_status: Option<(String, Instant)>,
     watching: bool,
     last_reloaded: Option<String>,
     watch_warning: Option<String>,
     addresses: Vec<String>,
     visible_addresses: Vec<String>,
+    visible_rows: Vec<ResourceListRow>,
     matcher: Matcher,
     match_buffer: Vec<char>,
     selected: usize,
@@ -79,6 +102,13 @@ impl App {
             upstream_entries: Vec::new(),
             downstream_entries: Vec::new(),
             visible_addresses: addresses.clone(),
+            visible_rows: addresses
+                .iter()
+                .map(|address| ResourceListRow::Resource {
+                    address: address.clone(),
+                    indented: false,
+                })
+                .collect(),
             addresses,
             matcher: Matcher::new(Config::DEFAULT.match_paths()),
             match_buffer: Vec::new(),
@@ -86,6 +116,8 @@ impl App {
             search_active: false,
             action_filters: [false; 4],
             simulated_taints: HashSet::new(),
+            group_by_module: false,
+            collapsed_modules: HashSet::new(),
             export_status: None,
             watching: false,
             last_reloaded: None,
@@ -99,24 +131,14 @@ impl App {
     }
 
     pub fn reload_graph(&mut self, graph: DependencyGraph) {
-        let selected_address = self
-            .selected_resource()
-            .map(|resource| resource.address.clone());
+        let selection = self.selection_key();
         self.action_counts = action_counts(&graph);
         self.addresses = graph
             .resources()
             .map(|resource| resource.address.clone())
             .collect();
-        self.visible_addresses = self.addresses.clone();
-        self.selected = selected_address
-            .and_then(|address| {
-                self.addresses
-                    .iter()
-                    .position(|candidate| candidate == &address)
-            })
-            .unwrap_or(0);
         self.graph = graph;
-        self.refresh_visible_addresses();
+        self.refresh_visible_addresses_from(selection);
     }
 
     pub fn enable_watching(&mut self) {
@@ -133,13 +155,39 @@ impl App {
     }
 
     pub fn selected_resource(&self) -> Option<&ResourceNode> {
-        self.visible_addresses
-            .get(self.selected)
-            .and_then(|address| self.graph.resource(address))
+        let ResourceListRow::Resource { address, .. } = self.visible_rows.get(self.selected)?
+        else {
+            return None;
+        };
+        self.graph.resource(address)
     }
 
-    pub fn visible_addresses(&self) -> &[String] {
-        &self.visible_addresses
+    pub fn visible_rows(&self) -> &[ResourceListRow] {
+        &self.visible_rows
+    }
+
+    pub fn selected_module(&self) -> Option<&str> {
+        match self.visible_rows.get(self.selected)? {
+            ResourceListRow::ModuleHeader { module, .. } => Some(module),
+            ResourceListRow::Resource { .. } => None,
+        }
+    }
+
+    fn selection_key(&self) -> Option<SelectionKey> {
+        match self.visible_rows.get(self.selected)? {
+            ResourceListRow::ModuleHeader { module, .. } => {
+                Some(SelectionKey::Module(module.clone()))
+            }
+            ResourceListRow::Resource { address, .. } => {
+                Some(SelectionKey::Resource(address.clone()))
+            }
+        }
+    }
+
+    fn resource_row_index(&self, address: &str) -> Option<usize> {
+        self.visible_rows.iter().position(|row| {
+            matches!(row, ResourceListRow::Resource { address: row_address, .. } if row_address == address)
+        })
     }
 
     pub fn resources_title(&self) -> String {
@@ -157,6 +205,38 @@ impl App {
             self.visible_addresses.len(),
             self.addresses.len()
         )
+    }
+
+    pub fn toggle_module_grouping(&mut self) {
+        let selection = self.selection_key();
+        self.group_by_module = !self.group_by_module;
+        self.rebuild_visible_rows(selection);
+    }
+
+    pub fn toggle_selected_module(&mut self) {
+        let Some(module) = self.selected_module().map(str::to_owned) else {
+            return;
+        };
+        if !self.collapsed_modules.remove(&module) {
+            self.collapsed_modules.insert(module.clone());
+        }
+        self.rebuild_visible_rows(Some(SelectionKey::Module(module)));
+    }
+
+    pub fn collapse_all_modules(&mut self) {
+        let selection = self.selection_key();
+        self.collapsed_modules = self
+            .addresses
+            .iter()
+            .map(|address| module_group(address))
+            .collect();
+        self.rebuild_visible_rows(selection);
+    }
+
+    pub fn expand_all_modules(&mut self) {
+        let selection = self.selection_key();
+        self.collapsed_modules.clear();
+        self.rebuild_visible_rows(selection);
     }
 
     pub fn begin_search(&mut self) {
@@ -206,12 +286,16 @@ impl App {
     }
 
     pub fn export_impact_report(&mut self) -> Result<()> {
-        let resource = self
-            .selected_resource()
-            .ok_or_else(|| eyre!("Cannot export impact report: no resource is selected"))?;
+        let Some(resource) = self.selected_resource().cloned() else {
+            self.export_status = Some((
+                "Select a resource to export an impact report".to_owned(),
+                Instant::now(),
+            ));
+            return Ok(());
+        };
         let simulation = (!self.simulated_taints.is_empty()).then(|| self.simulation_result());
         let report = impact_report(
-            resource,
+            &resource,
             &self.upstream_entries,
             &self.downstream_entries,
             simulation.as_ref(),
@@ -237,9 +321,10 @@ impl App {
     }
 
     fn refresh_visible_addresses(&mut self) {
-        let previously_selected = self
-            .selected_resource()
-            .map(|resource| resource.address.clone());
+        self.refresh_visible_addresses_from(self.selection_key());
+    }
+
+    fn refresh_visible_addresses_from(&mut self, selection: Option<SelectionKey>) {
         let pattern = (!self.search_query.is_empty()).then(|| {
             Pattern::parse(
                 &self.search_query,
@@ -274,19 +359,120 @@ impl App {
             matches.sort_by(|left, right| right.1.cmp(&left.1));
         }
         self.visible_addresses = matches.into_iter().map(|(address, _)| address).collect();
-        self.selected = previously_selected
-            .and_then(|address| {
-                self.visible_addresses
-                    .iter()
-                    .position(|candidate| candidate == &address)
-            })
+        self.rebuild_visible_rows(selection);
+    }
+
+    fn rebuild_visible_rows(&mut self, selection: Option<SelectionKey>) {
+        if !self.group_by_module {
+            self.visible_rows = self
+                .visible_addresses
+                .iter()
+                .map(|address| ResourceListRow::Resource {
+                    address: address.clone(),
+                    indented: false,
+                })
+                .collect();
+        } else {
+            let mut groups = BTreeMap::<String, Vec<String>>::new();
+            for address in &self.visible_addresses {
+                groups
+                    .entry(module_group(address))
+                    .or_default()
+                    .push(address.clone());
+            }
+            let mut groups: Vec<_> = groups.into_iter().collect();
+            groups.sort_by(
+                |(left, _), (right, _)| match (left.as_str(), right.as_str()) {
+                    ("root", "root") => std::cmp::Ordering::Equal,
+                    ("root", _) => std::cmp::Ordering::Less,
+                    (_, "root") => std::cmp::Ordering::Greater,
+                    _ => left.cmp(right),
+                },
+            );
+
+            let expand_matches =
+                !self.search_query.is_empty() || self.action_filters.iter().any(|active| *active);
+            self.visible_rows.clear();
+            for (module, addresses) in groups {
+                let collapsed = self.collapsed_modules.contains(&module) && !expand_matches;
+                let action_summary = self.module_action_summary(&addresses);
+                self.visible_rows.push(ResourceListRow::ModuleHeader {
+                    module,
+                    collapsed,
+                    action_summary,
+                });
+                if !collapsed {
+                    self.visible_rows
+                        .extend(
+                            addresses
+                                .into_iter()
+                                .map(|address| ResourceListRow::Resource {
+                                    address,
+                                    indented: true,
+                                }),
+                        );
+                }
+            }
+        }
+
+        self.selected = selection
+            .and_then(|selection| self.selection_index(selection))
             .unwrap_or(0);
         self.sync_selection();
     }
 
+    fn selection_index(&self, selection: SelectionKey) -> Option<usize> {
+        match selection {
+            SelectionKey::Module(module) => self.visible_rows.iter().position(
+                |row| matches!(row, ResourceListRow::ModuleHeader { module: name, .. } if name == &module),
+            ),
+            SelectionKey::Resource(address) => self.resource_row_index(&address).or_else(|| {
+                if self.group_by_module {
+                    let module = module_group(&address);
+                    self.visible_rows.iter().position(
+                        |row| matches!(row, ResourceListRow::ModuleHeader { module: name, .. } if name == &module),
+                    )
+                } else {
+                    None
+                }
+            }),
+        }
+    }
+
+    fn module_action_summary(&self, addresses: &[String]) -> String {
+        let mut counts = ActionCounts::default();
+        for address in addresses {
+            if let Some(resource) = self.graph.resource(address) {
+                match resource.action {
+                    Action::Create => counts.create += 1,
+                    Action::Update => counts.update += 1,
+                    Action::Delete => counts.delete += 1,
+                    Action::Replace => counts.replace += 1,
+                    Action::NoOp | Action::Read => {}
+                }
+            }
+        }
+        let summary = [
+            (counts.create, "+"),
+            (counts.update, "~"),
+            (counts.delete, "-"),
+            (counts.replace, "-/+"),
+        ]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, symbol)| format!("{symbol}{count}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+        if summary.is_empty() {
+            "no changes".to_owned()
+        } else {
+            summary
+        }
+    }
+
     pub fn select_next(&mut self) {
-        if !self.visible_addresses.is_empty() {
-            self.selected = (self.selected + 1).min(self.visible_addresses.len() - 1);
+        if !self.visible_rows.is_empty() {
+            self.selected = (self.selected + 1).min(self.visible_rows.len() - 1);
             self.sync_selection();
         }
     }
@@ -302,8 +488,8 @@ impl App {
     }
 
     pub fn select_last(&mut self) {
-        if !self.visible_addresses.is_empty() {
-            self.selected = self.visible_addresses.len() - 1;
+        if !self.visible_rows.is_empty() {
+            self.selected = self.visible_rows.len() - 1;
             self.sync_selection();
         }
     }
@@ -395,11 +581,11 @@ impl App {
         {
             self.reset_all_filters();
         }
-        if let Some(selected) = self
-            .visible_addresses
-            .iter()
-            .position(|candidate| candidate == &address)
-        {
+        if self.group_by_module {
+            self.collapsed_modules.remove(&module_group(&address));
+            self.rebuild_visible_rows(Some(SelectionKey::Resource(address.clone())));
+        }
+        if let Some(selected) = self.resource_row_index(&address) {
             self.selected = selected;
             self.focused_pane = FocusPane::Resources;
             self.sync_selection();
@@ -446,7 +632,7 @@ impl App {
             return format!("Search: /{} • Enter: apply • Esc: clear", self.search_query);
         }
         format!(
-            "j/k: nav • Tab/h/l: pane • Enter: jump • J/K: diff • /: filter • 1-4: actions • d: sim taint • D: clear • s: secrets [{}] • e: export • q: quit",
+            "j/k: nav • Tab/h/l: pane • Enter: jump/toggle • J/K: diff • /: filter • 1-4: actions • m: modules • Space: toggle • c/C: collapse/expand • d: sim taint • D: clear • s: secrets [{}] • e: export • q: quit",
             if self.show_secrets {
                 "REVEALED"
             } else {
@@ -459,7 +645,7 @@ impl App {
         self.diff_scroll = 0;
         self.refresh_blast_entries();
         self.list_state
-            .select((!self.visible_addresses.is_empty()).then_some(self.selected));
+            .select((!self.visible_rows.is_empty()).then_some(self.selected));
     }
 
     fn matches_action_filters(action: &Action, filters: &[bool; 4]) -> bool {
@@ -477,7 +663,10 @@ impl App {
 
     fn refresh_blast_entries(&mut self) {
         self.blast_selected = 0;
-        let Some(address) = self.visible_addresses.get(self.selected).cloned() else {
+        let Some(address) = self
+            .selected_resource()
+            .map(|resource| resource.address.clone())
+        else {
             self.upstream_entries.clear();
             self.downstream_entries.clear();
             return;
@@ -530,6 +719,13 @@ fn current_time_hms() -> String {
         (seconds / 60) % 60,
         seconds % 60
     )
+}
+
+fn module_group(address: &str) -> String {
+    address
+        .strip_prefix("module.")
+        .and_then(|address| address.split('.').next())
+        .map_or_else(|| "root".to_owned(), |module| format!("module.{module}"))
 }
 
 #[cfg(test)]
@@ -668,7 +864,7 @@ mod tests {
         for character in "instance".chars() {
             app.append_search_char(character);
         }
-        assert_eq!(app.visible_addresses(), &["module.app.service".to_owned()]);
+        assert_eq!(app.visible_addresses, ["module.app.service".to_owned()]);
         assert_eq!(
             app.selected_resource().unwrap().address,
             "module.app.service"
@@ -677,7 +873,7 @@ mod tests {
         app.cancel_search();
         assert!(!app.search_active);
         assert!(app.search_query.is_empty());
-        assert_eq!(app.visible_addresses().len(), 2);
+        assert_eq!(app.visible_addresses.len(), 2);
     }
 
     #[test]
@@ -693,16 +889,16 @@ mod tests {
 
         app.select_last();
         app.toggle_action_filter(0);
-        assert_eq!(app.visible_addresses(), &["create".to_owned()]);
+        assert_eq!(app.visible_addresses, ["create".to_owned()]);
         assert_eq!(app.selected_resource().unwrap().address, "create");
         app.toggle_action_filter(2);
         assert_eq!(
-            app.visible_addresses(),
-            &["create".to_owned(), "delete".to_owned()]
+            app.visible_addresses,
+            ["create".to_owned(), "delete".to_owned()]
         );
         assert!(app.resources_title().contains("[filter: +,-]"));
         app.reset_action_filters();
-        assert_eq!(app.visible_addresses().len(), 5);
+        assert_eq!(app.visible_addresses.len(), 5);
     }
 
     #[test]
@@ -714,11 +910,159 @@ mod tests {
         for character in "missing".chars() {
             app.append_search_char(character);
         }
-        assert!(app.visible_addresses().is_empty());
+        assert!(app.visible_addresses.is_empty());
         assert!(app.selected_resource().is_none());
         app.select_next();
         app.select_previous();
         assert!(app.list_state.selected().is_none());
+    }
+
+    #[test]
+    fn module_grouping_adds_root_and_action_count_headers() {
+        let graph = DependencyGraph::new(vec![
+            resource_with_action("aws_s3_bucket.logs", Action::Create),
+            resource_with_type(
+                "module.observability.helm_release.metrics",
+                "helm_release",
+                Action::Update,
+                &[],
+            ),
+            resource_with_type(
+                "module.observability.aws_instance.agent",
+                "aws_instance",
+                Action::Create,
+                &[],
+            ),
+        ]);
+        let mut app = App::new(graph, "plan.json");
+
+        app.toggle_module_grouping();
+
+        assert!(matches!(
+            app.visible_rows().first(),
+            Some(ResourceListRow::ModuleHeader {
+                module,
+                collapsed: false,
+                action_summary,
+            }) if module == "root" && action_summary == "+1"
+        ));
+        assert!(app.visible_rows().iter().any(|row| matches!(
+            row,
+            ResourceListRow::ModuleHeader {
+                module,
+                collapsed: false,
+                action_summary,
+            } if module == "module.observability" && action_summary == "+1 ~1"
+        )));
+        assert!(app.visible_rows().iter().any(|row| matches!(
+            row,
+            ResourceListRow::Resource {
+                address,
+                indented: true
+            } if address == "module.observability.helm_release.metrics"
+        )));
+    }
+
+    #[test]
+    fn module_headers_toggle_collapse_and_expand_children() {
+        let graph = DependencyGraph::new(vec![
+            resource_with_type(
+                "module.observability.helm_release.metrics",
+                "helm_release",
+                Action::Update,
+                &[],
+            ),
+            resource_with_type(
+                "module.observability.aws_instance.agent",
+                "aws_instance",
+                Action::Create,
+                &[],
+            ),
+        ]);
+        let mut app = App::new(graph, "plan.json");
+        app.toggle_module_grouping();
+        app.selected = app
+            .visible_rows()
+            .iter()
+            .position(|row| {
+                matches!(
+                    row,
+                    ResourceListRow::ModuleHeader { module, .. } if module == "module.observability"
+                )
+            })
+            .unwrap();
+        app.sync_selection();
+
+        app.toggle_selected_module();
+        assert!(matches!(
+            app.visible_rows().get(app.list_state.selected().unwrap()),
+            Some(ResourceListRow::ModuleHeader {
+                module,
+                collapsed: true,
+                ..
+            }) if module == "module.observability"
+        ));
+        assert!(!app.visible_rows().iter().any(|row| matches!(
+            row,
+            ResourceListRow::Resource { address, .. }
+                if address.starts_with("module.observability.")
+        )));
+
+        app.toggle_selected_module();
+        assert!(app.visible_rows().iter().any(|row| matches!(
+            row,
+            ResourceListRow::Resource {
+                address,
+                indented: true
+            } if address == "module.observability.helm_release.metrics"
+        )));
+    }
+
+    #[test]
+    fn search_and_action_filters_expand_matching_collapsed_modules() {
+        let graph = DependencyGraph::new(vec![
+            resource_with_type(
+                "module.observability.helm_release.metrics",
+                "helm_release",
+                Action::Update,
+                &[],
+            ),
+            resource_with_type(
+                "module.network.google_compute_network.main",
+                "google_compute_network",
+                Action::Create,
+                &[],
+            ),
+        ]);
+        let mut app = App::new(graph, "plan.json");
+        app.toggle_module_grouping();
+        app.collapse_all_modules();
+        assert!(!app
+            .visible_rows()
+            .iter()
+            .any(|row| matches!(row, ResourceListRow::Resource { .. })));
+
+        app.begin_search();
+        for character in "metrics".chars() {
+            app.append_search_char(character);
+        }
+        assert!(app.visible_rows().iter().any(|row| matches!(
+            row,
+            ResourceListRow::Resource { address, .. }
+                if address == "module.observability.helm_release.metrics"
+        )));
+
+        app.cancel_search();
+        assert!(!app
+            .visible_rows()
+            .iter()
+            .any(|row| matches!(row, ResourceListRow::Resource { .. })));
+        app.toggle_action_filter(0);
+        assert!(app.visible_rows().iter().any(|row| matches!(
+            row,
+            ResourceListRow::Resource { address, .. }
+                if address == "module.network.google_compute_network.main"
+        )));
     }
 
     #[test]
@@ -772,7 +1116,7 @@ mod tests {
         assert_eq!(app.search_query, "worker");
         assert_eq!(app.action_filters, [false, true, false, false]);
         assert!(app.simulated_taints.contains("aws_instance.worker"));
-        assert_eq!(app.visible_addresses(), &["aws_instance.worker".to_owned()]);
+        assert_eq!(app.visible_addresses, ["aws_instance.worker".to_owned()]);
     }
 
     #[test]

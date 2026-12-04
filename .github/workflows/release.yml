@@ -108,3 +108,80 @@ jobs:
           files: |
             dist/tfscope-*
             dist/SHA256SUMS.txt
+
+  homebrew:
+    name: Update Homebrew Tap
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: tfscope-*
+          path: dist
+          merge-multiple: true
+
+      - name: Check out homebrew-tap
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+
+      - name: Generate Formula/tfscope.rb
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          REPO="https://github.com{{ github.repository }}"
+
+          SHA_MAC_ARM=$(sha256sum "dist/tfscope-${GITHUB_REF_NAME}-aarch64-apple-darwin.tar.gz" | awk '{print $1}')
+          SHA_MAC_X86=$(sha256sum "dist/tfscope-${GITHUB_REF_NAME}-x86_64-apple-darwin.tar.gz" | awk '{print $1}')
+          SHA_LINUX_ARM=$(sha256sum "dist/tfscope-${GITHUB_REF_NAME}-aarch64-unknown-linux-gnu.tar.gz" | awk '{print $1}')
+          SHA_LINUX_X86=$(sha256sum "dist/tfscope-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu.tar.gz" | awk '{print $1}')
+
+          mkdir -p tap/Formula
+          cat <<EOF > tap/Formula/tfscope.rb
+          class Tfscope < Formula
+            desc "Interactive TUI for exploring Terraform/OpenTofu plans, state, and blast radius"
+            homepage "${REPO}"
+            version "${VERSION}"
+            license "MIT"
+
+            on_macos do
+              if Hardware::CPU.arm?
+                url "${REPO}/releases/download/${GITHUB_REF_NAME}/tfscope-${GITHUB_REF_NAME}-aarch64-apple-darwin.tar.gz"
+                sha256 "${SHA_MAC_ARM}"
+              else
+                url "${REPO}/releases/download/${GITHUB_REF_NAME}/tfscope-${GITHUB_REF_NAME}-x86_64-apple-darwin.tar.gz"
+                sha256 "${SHA_MAC_X86}"
+              end
+            end
+
+            on_linux do
+              if Hardware::CPU.arm?
+                url "${REPO}/releases/download/${GITHUB_REF_NAME}/tfscope-${GITHUB_REF_NAME}-aarch64-unknown-linux-gnu.tar.gz"
+                sha256 "${SHA_LINUX_ARM}"
+              else
+                url "${REPO}/releases/download/${GITHUB_REF_NAME}/tfscope-${GITHUB_REF_NAME}-x86_64-unknown-linux-gnu.tar.gz"
+                sha256 "${SHA_LINUX_X86}"
+              end
+            end
+
+            def install
+              bin.install "tfscope"
+            end
+
+            test do
+              assert_match version.to_s, shell_output("#{bin}/tfscope --version")
+            end
+          end
+          EOF
+
+      - name: Commit and push formula
+        working-directory: tap
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@://github.com"
+          git add Formula/tfscope.rb
+          git diff --staged --quiet || git commit -m "chore(formula): update tfscope to ${GITHUB_REF_NAME}"
+          git push
+

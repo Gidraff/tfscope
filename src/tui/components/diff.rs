@@ -7,14 +7,20 @@ use ratatui::{
 use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
 
-pub fn diff_lines(resource: &ResourceNode) -> Vec<Line<'static>> {
+pub fn diff_lines(resource: &ResourceNode, show_secrets: bool) -> Vec<Line<'static>> {
     if resource.before == resource.after {
         return vec![Line::from("No attribute changes.")];
     }
 
-    let sensitivity = merge_sensitivity(&resource.before_sensitive, &resource.after_sensitive);
-    let before = redact_sensitive(&resource.before, &sensitivity);
-    let after = redact_sensitive(&resource.after, &sensitivity);
+    let (before, after) = if show_secrets {
+        (resource.before.clone(), resource.after.clone())
+    } else {
+        let sensitivity = merge_sensitivity(&resource.before_sensitive, &resource.after_sensitive);
+        (
+            redact_sensitive(&resource.before, &sensitivity),
+            redact_sensitive(&resource.after, &sensitivity),
+        )
+    };
     if before == after {
         return vec![Line::from("Sensitive values changed (redacted).")];
     }
@@ -107,7 +113,7 @@ mod tests {
             json!({"password": true}),
         );
 
-        let rendered = diff_lines(&resource)
+        let rendered = diff_lines(&resource, false)
             .into_iter()
             .map(|line| line.to_string())
             .collect::<Vec<_>>()
@@ -128,7 +134,7 @@ mod tests {
             Value::Null,
         );
         assert_eq!(
-            diff_lines(&resource)[0].to_string(),
+            diff_lines(&resource, false)[0].to_string(),
             "No attribute changes."
         );
     }
@@ -142,7 +148,7 @@ mod tests {
             Value::Null,
         );
 
-        let rendered = diff_lines(&resource)
+        let rendered = diff_lines(&resource, false)
             .into_iter()
             .map(|line| line.to_string())
             .collect::<Vec<_>>()
@@ -150,5 +156,22 @@ mod tests {
         assert_eq!(rendered, "Sensitive values changed (redacted).");
         assert!(!rendered.contains("old"));
         assert!(!rendered.contains("new"));
+    }
+
+    #[test]
+    fn reveal_mode_shows_sensitive_values() {
+        let resource = resource(
+            json!({"password": "old-password"}),
+            json!({"password": "new-password"}),
+            json!({"password": true}),
+            json!({"password": true}),
+        );
+        let rendered = diff_lines(&resource, true)
+            .into_iter()
+            .map(|line| line.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered.contains("old-password"));
+        assert!(rendered.contains("new-password"));
     }
 }

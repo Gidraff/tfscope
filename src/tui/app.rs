@@ -4,13 +4,36 @@ use ratatui::widgets::ListState;
 
 pub struct App {
     pub graph: DependencyGraph,
+    pub source_name: String,
+    pub action_counts: ActionCounts,
+    pub show_secrets: bool,
     addresses: Vec<String>,
     selected: usize,
     pub list_state: ListState,
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ActionCounts {
+    pub create: usize,
+    pub update: usize,
+    pub delete: usize,
+    pub replace: usize,
+    pub no_op: usize,
+}
+
 impl App {
-    pub fn new(graph: DependencyGraph) -> Self {
+    pub fn new(graph: DependencyGraph, source_name: impl Into<String>) -> Self {
+        let mut action_counts = ActionCounts::default();
+        for resource in graph.resources() {
+            match resource.action {
+                crate::parser::Action::Create => action_counts.create += 1,
+                crate::parser::Action::Update => action_counts.update += 1,
+                crate::parser::Action::Delete => action_counts.delete += 1,
+                crate::parser::Action::Replace => action_counts.replace += 1,
+                crate::parser::Action::NoOp => action_counts.no_op += 1,
+                crate::parser::Action::Read => {}
+            }
+        }
         let addresses = graph
             .resources()
             .map(|resource| resource.address.clone())
@@ -19,6 +42,9 @@ impl App {
         list_state.select((!addresses.is_empty()).then_some(0));
         Self {
             graph,
+            source_name: source_name.into(),
+            action_counts,
+            show_secrets: false,
             addresses,
             selected: 0,
             list_state,
@@ -55,6 +81,34 @@ impl App {
         }
     }
 
+    pub fn toggle_secrets(&mut self) {
+        self.show_secrets = !self.show_secrets;
+    }
+
+    pub fn summary_header(&self) -> String {
+        let counts = &self.action_counts;
+        format!(
+            "tfscope • {} | +{} create  ~{} update  -{} delete  -/+{} replace  ({} no-op)",
+            self.source_name,
+            counts.create,
+            counts.update,
+            counts.delete,
+            counts.replace,
+            counts.no_op
+        )
+    }
+
+    pub fn footer_text(&self) -> String {
+        format!(
+            "j/k: nav • /: filter • 1-4: actions • s: secrets [{}] • e: export • q: quit",
+            if self.show_secrets {
+                "REVEALED"
+            } else {
+                "MASKED"
+            }
+        )
+    }
+
     fn sync_selection(&mut self) {
         self.list_state
             .select((!self.addresses.is_empty()).then_some(self.selected));
@@ -68,12 +122,16 @@ mod tests {
     use serde_json::Value;
 
     fn resource(address: &str) -> ResourceNode {
+        resource_with_action(address, Action::NoOp)
+    }
+
+    fn resource_with_action(address: &str, action: Action) -> ResourceNode {
         ResourceNode {
             address: address.to_owned(),
             resource_type: "test_resource".to_owned(),
             name: address.to_owned(),
             provider: "test".to_owned(),
-            action: Action::NoOp,
+            action,
             before: Value::Null,
             after: Value::Null,
             before_sensitive: Value::Null,
@@ -85,7 +143,7 @@ mod tests {
     #[test]
     fn selection_moves_and_stays_within_resource_bounds() {
         let graph = DependencyGraph::new(vec![resource("first"), resource("second")]);
-        let mut app = App::new(graph);
+        let mut app = App::new(graph, "test.json");
 
         assert_eq!(app.selected_resource().unwrap().address, "first");
         app.select_previous();
@@ -100,10 +158,30 @@ mod tests {
 
     #[test]
     fn empty_graph_has_no_selected_resource() {
-        let mut app = App::new(DependencyGraph::default());
+        let mut app = App::new(DependencyGraph::default(), "empty");
         app.select_next();
         app.select_previous();
         app.select_last();
         assert!(app.selected_resource().is_none());
+    }
+
+    #[test]
+    fn summary_and_footer_reflect_plan_and_secret_mode() {
+        let graph = DependencyGraph::new(vec![
+            resource_with_action("create", Action::Create),
+            resource_with_action("update", Action::Update),
+            resource_with_action("delete", Action::Delete),
+            resource_with_action("replace", Action::Replace),
+            resource("noop"),
+        ]);
+        let mut app = App::new(graph, "plan.json");
+
+        assert_eq!(
+            app.summary_header(),
+            "tfscope • plan.json | +1 create  ~1 update  -1 delete  -/+1 replace  (1 no-op)"
+        );
+        assert!(app.footer_text().contains("s: secrets [MASKED]"));
+        app.toggle_secrets();
+        assert!(app.footer_text().contains("s: secrets [REVEALED]"));
     }
 }

@@ -13,7 +13,7 @@ use ratatui::{backend::CrosstermBackend, Terminal};
 use std::io;
 use std::time::Duration;
 
-pub fn run(graph: DependencyGraph) -> Result<()> {
+pub fn run(graph: DependencyGraph, source_name: String) -> Result<()> {
     enable_raw_mode()?;
     let terminal = match Terminal::new(CrosstermBackend::new(io::stdout())) {
         Ok(terminal) => terminal,
@@ -35,7 +35,7 @@ pub fn run(graph: DependencyGraph) -> Result<()> {
         return Err(error.into());
     }
 
-    let result = run_app(&mut session.terminal, app::App::new(graph));
+    let result = run_app(&mut session.terminal, app::App::new(graph, source_name));
     let restore_result = session.restore();
     result?;
     restore_result
@@ -86,6 +86,7 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: app::
                     KeyCode::Up | KeyCode::Char('k') => app.select_previous(),
                     KeyCode::Home => app.select_first(),
                     KeyCode::End => app.select_last(),
+                    KeyCode::Char('s') => app.toggle_secrets(),
                     _ => {}
                 }
             }

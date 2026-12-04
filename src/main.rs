@@ -24,6 +24,17 @@ fn main() -> Result<()> {
     color_eyre::install()?;
     let cli = Cli::parse();
 
+    let source_name = if cli.demo {
+        "demo".to_owned()
+    } else if let Some(path) = cli.file.as_ref() {
+        path.file_name()
+            .unwrap_or(path.as_os_str())
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        "stdin".to_owned()
+    };
+
     let raw_json = if cli.demo {
         include_str!("../tests/fixtures/demo_plan.json").to_string()
     } else if let Some(path) = cli.file {
@@ -40,7 +51,7 @@ fn main() -> Result<()> {
     let resources = parser::parse_terraform_json(&raw_json)?;
     let graph = graph::DependencyGraph::new(resources);
     if io::stdout().is_terminal() {
-        tui::run(graph)?;
+        tui::run(graph, source_name)?;
     } else {
         println!(
             "Parsed {} resources with {} dependency edges.",

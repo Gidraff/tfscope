@@ -12,7 +12,11 @@ use ratatui::{
 pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
     let areas = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(3), Constraint::Length(1)])
+        .constraints([
+            Constraint::Length(1),
+            Constraint::Min(3),
+            Constraint::Length(1),
+        ])
         .split(frame.area());
     let panes = Layout::default()
         .direction(Direction::Horizontal)
@@ -21,15 +25,13 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
             Constraint::Percentage(46),
             Constraint::Percentage(27),
         ])
-        .split(areas[0]);
+        .split(areas[1]);
 
     draw_resources(frame, app, panes[0]);
-    draw_diff(frame, app.selected_resource(), panes[1]);
+    draw_diff(frame, app.selected_resource(), app.show_secrets, panes[1]);
     draw_blast_radius(frame, app, panes[2]);
-    frame.render_widget(
-        Paragraph::new(" ↑/↓ or j/k navigate • Home/End jump • q quit"),
-        areas[1],
-    );
+    frame.render_widget(Paragraph::new(app.summary_header()), areas[0]);
+    frame.render_widget(Paragraph::new(app.footer_text()), areas[2]);
 }
 
 fn draw_resources(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
@@ -62,7 +64,12 @@ fn draw_resources(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     frame.render_stateful_widget(list, area, &mut app.list_state);
 }
 
-fn draw_diff(frame: &mut Frame<'_>, resource: Option<&ResourceNode>, area: Rect) {
+fn draw_diff(
+    frame: &mut Frame<'_>,
+    resource: Option<&ResourceNode>,
+    show_secrets: bool,
+    area: Rect,
+) {
     let title = resource.map_or_else(
         || " Diff ".to_owned(),
         |resource| format!(" Diff · {} {} ", resource.action.symbol(), resource.address),
@@ -74,7 +81,7 @@ fn draw_diff(frame: &mut Frame<'_>, resource: Option<&ResourceNode>, area: Rect)
                 "{} · {} ({})",
                 resource.resource_type, resource.name, resource.provider
             ))];
-            lines.extend(diff_lines(resource));
+            lines.extend(diff_lines(resource, show_secrets));
             lines
         },
     );

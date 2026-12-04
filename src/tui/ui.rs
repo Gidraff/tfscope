@@ -1,5 +1,5 @@
 use crate::parser::{Action, ResourceNode};
-use crate::tui::app::App;
+use crate::tui::app::{App, BlastEntry, FocusPane};
 use crate::tui::components::diff_lines;
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
@@ -33,6 +33,7 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
         app.selected_resource(),
         app.show_secrets,
         app.diff_scroll,
+        app.focused_pane == FocusPane::Diff,
         panes[1],
     );
     draw_blast_radius(frame, app, panes[2]);
@@ -59,7 +60,8 @@ fn draw_resources(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         .block(
             Block::default()
                 .title(format!(" Resources ({}) ", app.graph.graph().node_count()))
-                .borders(Borders::ALL),
+                .borders(Borders::ALL)
+                .border_style(focus_border(app.focused_pane == FocusPane::Resources)),
         )
         .highlight_style(
             Style::default()
@@ -75,6 +77,7 @@ fn draw_diff(
     resource: Option<&ResourceNode>,
     show_secrets: bool,
     diff_scroll: u16,
+    focused: bool,
     area: Rect,
 ) {
     let title = resource.map_or_else(
@@ -94,7 +97,12 @@ fn draw_diff(
     );
     frame.render_widget(
         Paragraph::new(lines)
-            .block(Block::default().title(title).borders(Borders::ALL))
+            .block(
+                Block::default()
+                    .title(title)
+                    .borders(Borders::ALL)
+                    .border_style(focus_border(focused)),
+            )
             .wrap(Wrap { trim: false })
             .scroll((diff_scroll, 0)),
         area,
@@ -102,40 +110,119 @@ fn draw_diff(
 }
 
 fn draw_blast_radius(frame: &mut Frame<'_>, app: &App, area: Rect) {
-    let lines = app.selected_resource().map_or_else(
-        || vec![Line::from("No resources loaded.")],
-        |selected| {
-            app.graph
-                .blast_radius(&selected.address)
-                .into_iter()
-                .map(|resource| {
-                    let marker = if resource.address == selected.address {
-                        "● "
-                    } else {
-                        "  "
-                    };
-                    Line::from(vec![
-                        Span::styled(marker, Style::default().fg(Color::Yellow)),
-                        Span::styled(
-                            format!("{} ", resource.action.symbol()),
-                            action_style(&resource.action),
-                        ),
-                        Span::raw(resource.address.clone()),
-                    ])
-                })
-                .collect()
-        },
+    let sections = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Percentage(45), Constraint::Percentage(55)])
+        .split(area);
+    let focused = app.focused_pane == FocusPane::BlastRadius;
+    let mut upstream_state = ratatui::widgets::ListState::default();
+    upstream_state.select(if focused {
+        app.upstream_selection()
+    } else {
+        None
+    });
+    let upstream_items = app
+        .upstream_entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| blast_item(entry, index, &app.upstream_entries, app))
+        .collect::<Vec<_>>();
+    frame.render_stateful_widget(
+        List::new(if upstream_items.is_empty() {
+            vec![ListItem::new("(none)")]
+        } else {
+            upstream_items
+        })
+        .block(
+            Block::default()
+                .title(" Upstream Dependencies (depends_on) ")
+                .borders(Borders::ALL)
+                .border_style(focus_border(focused)),
+        )
+        .highlight_style(
+            Style::default()
+                .bg(Color::DarkGray)
+                .add_modifier(Modifier::BOLD),
+        )
+        .highlight_symbol("› "),
+        sections[0],
+        &mut upstream_state,
     );
-    frame.render_widget(
-        Paragraph::new(lines)
+
+    let mut downstream_state = ratatui::widgets::ListState::default();
+    downstream_state.select(if focused {
+        app.downstream_selection()
+    } else {
+        None
+    });
+    let downstream_items = app
+        .downstream_entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| blast_item(entry, index, &app.downstream_entries, app))
+        .collect::<Vec<_>>();
+    let affected_count = app.downstream_entries.len().saturating_sub(1);
+    frame.render_stateful_widget(
+        List::new(downstream_items)
             .block(
                 Block::default()
-                    .title(" Blast Radius ")
-                    .borders(Borders::ALL),
+                    .title(format!(
+                        " Downstream Blast Radius ({} affected) ",
+                        affected_count
+                    ))
+                    .borders(Borders::ALL)
+                    .border_style(focus_border(focused)),
             )
-            .wrap(Wrap { trim: false }),
-        area,
+            .highlight_style(
+                Style::default()
+                    .bg(Color::DarkGray)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .highlight_symbol("› "),
+        sections[1],
+        &mut downstream_state,
     );
+}
+
+fn blast_item(
+    entry: &BlastEntry,
+    index: usize,
+    entries: &[BlastEntry],
+    app: &App,
+) -> ListItem<'static> {
+    let prefix = if entry.depth == 0 {
+        "● ".to_owned()
+    } else {
+        let last = !matches!(entries.get(index + 1), Some(next) if next.depth == entry.depth);
+        format!(
+            "{}{} ",
+            "  ".repeat(entry.depth.saturating_sub(1)),
+            if last { "└─" } else { "├─" }
+        )
+    };
+    let action = app
+        .graph
+        .resource(&entry.address)
+        .map(|resource| {
+            Span::styled(
+                format!("{} ", resource.action.symbol()),
+                action_style(&resource.action),
+            )
+        })
+        .unwrap_or_else(|| Span::raw("  "));
+    ListItem::new(Line::from(vec![
+        Span::styled(prefix, Style::default().fg(Color::Yellow)),
+        action,
+        Span::raw(entry.address.clone()),
+    ]))
+}
+
+fn focus_border(focused: bool) -> Style {
+    if focused {
+        Style::default().fg(Color::Cyan)
+    } else {
+        Style::default()
+    }
 }
 
 fn action_style(action: &Action) -> Style {

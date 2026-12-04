@@ -2,14 +2,31 @@ use crate::graph::DependencyGraph;
 use crate::parser::ResourceNode;
 use ratatui::widgets::ListState;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FocusPane {
+    Resources,
+    Diff,
+    BlastRadius,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlastEntry {
+    pub address: String,
+    pub depth: usize,
+}
+
 pub struct App {
     pub graph: DependencyGraph,
     pub source_name: String,
     pub action_counts: ActionCounts,
     pub show_secrets: bool,
     pub diff_scroll: u16,
+    pub focused_pane: FocusPane,
+    pub upstream_entries: Vec<BlastEntry>,
+    pub downstream_entries: Vec<BlastEntry>,
     addresses: Vec<String>,
     selected: usize,
+    blast_selected: usize,
     pub list_state: ListState,
 }
 
@@ -41,16 +58,22 @@ impl App {
             .collect::<Vec<_>>();
         let mut list_state = ListState::default();
         list_state.select((!addresses.is_empty()).then_some(0));
-        Self {
+        let mut app = Self {
             graph,
             source_name: source_name.into(),
             action_counts,
             show_secrets: false,
             diff_scroll: 0,
+            focused_pane: FocusPane::Resources,
+            upstream_entries: Vec::new(),
+            downstream_entries: Vec::new(),
             addresses,
             selected: 0,
+            blast_selected: 0,
             list_state,
-        }
+        };
+        app.refresh_blast_entries();
+        app
     }
 
     pub fn selected_resource(&self) -> Option<&ResourceNode> {
@@ -95,6 +118,65 @@ impl App {
         self.diff_scroll = self.diff_scroll.saturating_sub(amount);
     }
 
+    pub fn focus_next(&mut self) {
+        self.focused_pane = match self.focused_pane {
+            FocusPane::Resources => FocusPane::Diff,
+            FocusPane::Diff => FocusPane::BlastRadius,
+            FocusPane::BlastRadius => FocusPane::Resources,
+        };
+    }
+
+    pub fn focus_previous(&mut self) {
+        self.focused_pane = match self.focused_pane {
+            FocusPane::Resources => FocusPane::BlastRadius,
+            FocusPane::Diff => FocusPane::Resources,
+            FocusPane::BlastRadius => FocusPane::Diff,
+        };
+    }
+
+    pub fn select_blast_next(&mut self) {
+        let item_count = self.upstream_entries.len() + self.downstream_entries.len();
+        if item_count > 0 {
+            self.blast_selected = (self.blast_selected + 1).min(item_count - 1);
+        }
+    }
+
+    pub fn select_blast_previous(&mut self) {
+        self.blast_selected = self.blast_selected.saturating_sub(1);
+    }
+
+    pub fn upstream_selection(&self) -> Option<usize> {
+        (self.blast_selected < self.upstream_entries.len()).then_some(self.blast_selected)
+    }
+
+    pub fn downstream_selection(&self) -> Option<usize> {
+        self.blast_selected
+            .checked_sub(self.upstream_entries.len())
+            .filter(|&index| index < self.downstream_entries.len())
+    }
+
+    pub fn jump_to_selected_blast(&mut self) {
+        let address = if self.blast_selected < self.upstream_entries.len() {
+            Some(self.upstream_entries[self.blast_selected].address.as_str())
+        } else {
+            self.downstream_entries
+                .get(self.blast_selected - self.upstream_entries.len())
+                .map(|entry| entry.address.as_str())
+        };
+        let Some(address) = address else {
+            return;
+        };
+        if let Some(selected) = self
+            .addresses
+            .iter()
+            .position(|candidate| candidate == address)
+        {
+            self.selected = selected;
+            self.focused_pane = FocusPane::Resources;
+            self.sync_selection();
+        }
+    }
+
     pub fn summary_header(&self) -> String {
         let counts = &self.action_counts;
         format!(
@@ -110,7 +192,7 @@ impl App {
 
     pub fn footer_text(&self) -> String {
         format!(
-            "j/k: nav • J/K: diff • /: filter • 1-4: actions • s: secrets [{}] • e: export • q: quit",
+            "j/k: nav • Tab/h/l: pane • Enter: jump • J/K: diff • /: filter • 1-4: actions • s: secrets [{}] • e: export • q: quit",
             if self.show_secrets {
                 "REVEALED"
             } else {
@@ -121,8 +203,36 @@ impl App {
 
     fn sync_selection(&mut self) {
         self.diff_scroll = 0;
+        self.refresh_blast_entries();
         self.list_state
             .select((!self.addresses.is_empty()).then_some(self.selected));
+    }
+
+    fn refresh_blast_entries(&mut self) {
+        self.blast_selected = 0;
+        let Some(address) = self.addresses.get(self.selected).cloned() else {
+            self.upstream_entries.clear();
+            self.downstream_entries.clear();
+            return;
+        };
+        self.upstream_entries = self
+            .graph
+            .upstream_dependencies_with_depth(&address)
+            .into_iter()
+            .map(|(depth, resource)| BlastEntry {
+                address: resource.address.clone(),
+                depth,
+            })
+            .collect();
+        self.downstream_entries = self
+            .graph
+            .blast_radius(&address)
+            .into_iter()
+            .map(|(depth, resource)| BlastEntry {
+                address: resource.address.clone(),
+                depth,
+            })
+            .collect();
     }
 }
 
@@ -137,6 +247,14 @@ mod tests {
     }
 
     fn resource_with_action(address: &str, action: Action) -> ResourceNode {
+        resource_with_dependencies(address, action, &[])
+    }
+
+    fn resource_with_dependencies(
+        address: &str,
+        action: Action,
+        depends_on: &[&str],
+    ) -> ResourceNode {
         ResourceNode {
             address: address.to_owned(),
             resource_type: "test_resource".to_owned(),
@@ -147,7 +265,10 @@ mod tests {
             after: Value::Null,
             before_sensitive: Value::Null,
             after_sensitive: Value::Null,
-            depends_on: Vec::new(),
+            depends_on: depends_on
+                .iter()
+                .map(|address| (*address).to_owned())
+                .collect(),
         }
     }
 
@@ -208,5 +329,25 @@ mod tests {
         assert!(app.footer_text().contains("s: secrets [MASKED]"));
         app.toggle_secrets();
         assert!(app.footer_text().contains("s: secrets [REVEALED]"));
+    }
+
+    #[test]
+    fn focus_cycles_and_blast_selection_jumps_to_resource() {
+        let graph = DependencyGraph::new(vec![
+            resource_with_dependencies("root", Action::NoOp, &[]),
+            resource_with_dependencies("dependent", Action::Update, &["root"]),
+        ]);
+        let mut app = App::new(graph, "test.json");
+
+        assert_eq!(app.focused_pane, FocusPane::Resources);
+        app.focus_next();
+        app.focus_next();
+        assert_eq!(app.focused_pane, FocusPane::BlastRadius);
+        assert_eq!(app.downstream_entries.len(), 2);
+
+        app.select_blast_next();
+        app.jump_to_selected_blast();
+        assert_eq!(app.selected_resource().unwrap().address, "dependent");
+        assert_eq!(app.focused_pane, FocusPane::Resources);
     }
 }

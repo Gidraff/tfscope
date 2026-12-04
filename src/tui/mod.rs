@@ -82,10 +82,27 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: app::
             if let Event::Key(key) = event::read()? {
                 match key.code {
                     KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
-                    KeyCode::Down | KeyCode::Char('j') => app.select_next(),
-                    KeyCode::Up | KeyCode::Char('k') => app.select_previous(),
-                    KeyCode::Home => app.select_first(),
-                    KeyCode::End => app.select_last(),
+                    KeyCode::Tab | KeyCode::Char('l') => app.focus_next(),
+                    KeyCode::BackTab | KeyCode::Char('h') => app.focus_previous(),
+                    KeyCode::Enter if app.focused_pane == app::FocusPane::BlastRadius => {
+                        app.jump_to_selected_blast()
+                    }
+                    KeyCode::Down | KeyCode::Char('j') => match app.focused_pane {
+                        app::FocusPane::Resources => app.select_next(),
+                        app::FocusPane::BlastRadius => app.select_blast_next(),
+                        app::FocusPane::Diff => {}
+                    },
+                    KeyCode::Up | KeyCode::Char('k') => match app.focused_pane {
+                        app::FocusPane::Resources => app.select_previous(),
+                        app::FocusPane::BlastRadius => app.select_blast_previous(),
+                        app::FocusPane::Diff => {}
+                    },
+                    KeyCode::Home if app.focused_pane == app::FocusPane::Resources => {
+                        app.select_first()
+                    }
+                    KeyCode::End if app.focused_pane == app::FocusPane::Resources => {
+                        app.select_last()
+                    }
                     KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                         app.scroll_diff_down(10)
                     }

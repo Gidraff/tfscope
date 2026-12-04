@@ -1,7 +1,9 @@
 use crate::parser::ResourceNode;
-use petgraph::graph::{DiGraph, NodeIndex};
-use petgraph::visit::Bfs;
-use std::collections::{HashMap, HashSet};
+use petgraph::{
+    graph::{DiGraph, NodeIndex},
+    Direction,
+};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// A Terraform dependency graph with edges directed from dependencies to dependents.
 #[derive(Debug, Default)]
@@ -80,21 +82,41 @@ impl DependencyGraph {
         self.graph.node_weights()
     }
 
-    /// Returns the selected resource and all transitive dependents it can affect.
-    ///
-    /// An unrecognized address produces an empty result. Returned resources are sorted by address.
-    pub fn blast_radius(&self, address: &str) -> Vec<&ResourceNode> {
+    /// Returns the selected resource at depth zero and downstream dependents by BFS depth.
+    pub fn blast_radius(&self, address: &str) -> Vec<(usize, &ResourceNode)> {
+        self.traverse(address, Direction::Outgoing)
+    }
+
+    /// Returns transitive dependencies in BFS order, excluding the selected resource.
+    pub fn upstream_dependencies_with_depth(&self, address: &str) -> Vec<(usize, &ResourceNode)> {
+        self.traverse(address, Direction::Incoming)
+            .into_iter()
+            .skip(1)
+            .collect()
+    }
+
+    fn traverse(&self, address: &str, direction: Direction) -> Vec<(usize, &ResourceNode)> {
         let Some(&start) = self.address_to_index.get(address) else {
             return Vec::new();
         };
 
-        let mut bfs = Bfs::new(&self.graph, start);
-        let mut affected = Vec::new();
-        while let Some(index) = bfs.next(&self.graph) {
-            affected.push(&self.graph[index]);
+        let mut queue = VecDeque::from([(start, 0)]);
+        let mut visited = HashSet::from([start]);
+        let mut traversal = Vec::new();
+
+        while let Some((index, depth)) = queue.pop_front() {
+            traversal.push((depth, &self.graph[index]));
+            let mut neighbors: Vec<_> = self.graph.neighbors_directed(index, direction).collect();
+            neighbors.sort_unstable_by(|left, right| {
+                self.graph[*left].address.cmp(&self.graph[*right].address)
+            });
+            for neighbor in neighbors {
+                if visited.insert(neighbor) {
+                    queue.push_back((neighbor, depth + 1));
+                }
+            }
         }
-        affected.sort_unstable_by(|left, right| left.address.cmp(&right.address));
-        affected
+        traversal
     }
 }
 
@@ -143,14 +165,14 @@ mod tests {
         let affected: Vec<_> = graph
             .blast_radius("aws_vpc.main")
             .into_iter()
-            .map(|resource| resource.address.as_str())
+            .map(|(_, resource)| resource.address.as_str())
             .collect();
         assert_eq!(
             affected,
             [
-                "aws_db_instance.orders",
+                "aws_vpc.main",
                 "aws_subnet.private",
-                "aws_vpc.main"
+                "aws_db_instance.orders"
             ]
         );
     }
@@ -167,9 +189,9 @@ mod tests {
         let affected: Vec<_> = graph
             .blast_radius("aws_subnet.private[0]")
             .into_iter()
-            .map(|resource| resource.address.as_str())
+            .map(|(_, resource)| resource.address.as_str())
             .collect();
-        assert_eq!(affected, ["aws_instance.app", "aws_subnet.private[0]"]);
+        assert_eq!(affected, ["aws_subnet.private[0]", "aws_instance.app"]);
     }
 
     #[test]
@@ -192,5 +214,49 @@ mod tests {
         assert_eq!(graph.graph().edge_count(), 1);
         assert_eq!(graph.blast_radius("aws_subnet.private[0]").len(), 1);
         assert_eq!(graph.blast_radius("aws_subnet.private[1]").len(), 2);
+    }
+
+    #[test]
+    fn blast_radius_orders_resources_by_bfs_depth() {
+        let graph = DependencyGraph::new(vec![
+            resource("root", &[]),
+            resource("branch.b", &["root"]),
+            resource("branch.a", &["root"]),
+            resource("leaf.z", &["branch.b"]),
+            resource("leaf.a", &["branch.a"]),
+        ]);
+
+        let entries = graph.blast_radius("root");
+        let entries: Vec<_> = entries
+            .iter()
+            .map(|(depth, resource)| (*depth, resource.address.as_str()))
+            .collect();
+        assert_eq!(
+            entries,
+            [
+                (0, "root"),
+                (1, "branch.a"),
+                (1, "branch.b"),
+                (2, "leaf.a"),
+                (2, "leaf.z")
+            ]
+        );
+    }
+
+    #[test]
+    fn upstream_dependencies_are_breadth_first_and_exclude_root() {
+        let graph = DependencyGraph::new(vec![
+            resource("root", &[]),
+            resource("branch.b", &["root"]),
+            resource("branch.a", &["root"]),
+            resource("leaf", &["branch.b", "branch.a"]),
+        ]);
+
+        let entries = graph.upstream_dependencies_with_depth("leaf");
+        let entries: Vec<_> = entries
+            .iter()
+            .map(|(depth, resource)| (*depth, resource.address.as_str()))
+            .collect();
+        assert_eq!(entries, [(1, "branch.a"), (1, "branch.b"), (2, "root")]);
     }
 }

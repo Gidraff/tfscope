@@ -5,6 +5,11 @@ use nucleo_matcher::{
     Config, Matcher, Utf32Str,
 };
 use ratatui::widgets::ListState;
+use std::{fs, time::Instant};
+
+use color_eyre::{eyre::eyre, Result};
+
+use crate::tui::components::impact_report;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FocusPane {
@@ -31,6 +36,7 @@ pub struct App {
     pub search_query: String,
     pub search_active: bool,
     pub action_filters: [bool; 4],
+    export_status: Option<(String, Instant)>,
     addresses: Vec<String>,
     visible_addresses: Vec<String>,
     matcher: Matcher,
@@ -84,6 +90,7 @@ impl App {
             search_query: String::new(),
             search_active: false,
             action_filters: [false; 4],
+            export_status: None,
             selected: 0,
             blast_selected: 0,
             list_state,
@@ -163,6 +170,17 @@ impl App {
 
     pub fn has_action_filters(&self) -> bool {
         self.action_filters.iter().any(|&active| active)
+    }
+
+    pub fn export_impact_report(&mut self) -> Result<()> {
+        let resource = self
+            .selected_resource()
+            .ok_or_else(|| eyre!("Cannot export impact report: no resource is selected"))?;
+        let report = impact_report(resource, &self.upstream_entries, &self.downstream_entries);
+        let path = "tfscope-impact.md";
+        fs::write(path, report)?;
+        self.export_status = Some((format!("Exported blast radius to {path}"), Instant::now()));
+        Ok(())
     }
 
     fn action_filter_label(&self) -> Option<String> {
@@ -343,6 +361,11 @@ impl App {
     }
 
     pub fn footer_text(&self) -> String {
+        if let Some((status, created_at)) = &self.export_status {
+            if created_at.elapsed().as_secs() < 4 {
+                return status.clone();
+            }
+        }
         if self.search_active {
             return format!("Search: /{} • Enter: apply • Esc: clear", self.search_query);
         }

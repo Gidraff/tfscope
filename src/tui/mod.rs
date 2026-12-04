@@ -103,6 +103,7 @@ fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: app::
                     KeyCode::Char('2') => app.toggle_action_filter(1),
                     KeyCode::Char('3') => app.toggle_action_filter(2),
                     KeyCode::Char('4') => app.toggle_action_filter(3),
+                    KeyCode::Char('e') => app.export_impact_report()?,
                     KeyCode::Tab | KeyCode::Char('l') => app.focus_next(),
                     KeyCode::BackTab | KeyCode::Char('h') => app.focus_previous(),
                     KeyCode::Enter if app.focused_pane == app::FocusPane::BlastRadius => {

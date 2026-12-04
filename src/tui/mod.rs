@@ -151,9 +151,24 @@ fn run_app(
                     KeyCode::Char('2') => app.toggle_action_filter(1),
                     KeyCode::Char('3') => app.toggle_action_filter(2),
                     KeyCode::Char('4') => app.toggle_action_filter(3),
+                    KeyCode::Char('m') => app.toggle_module_grouping(),
+                    KeyCode::Char('c') => app.collapse_all_modules(),
+                    KeyCode::Char('C') => app.expand_all_modules(),
                     KeyCode::Char('e') => app.export_impact_report()?,
                     KeyCode::Tab | KeyCode::Char('l') => app.focus_next(),
                     KeyCode::BackTab | KeyCode::Char('h') => app.focus_previous(),
+                    KeyCode::Char(' ')
+                        if app.focused_pane == app::FocusPane::Resources
+                            && app.selected_module().is_some() =>
+                    {
+                        app.toggle_selected_module()
+                    }
+                    KeyCode::Enter
+                        if app.focused_pane == app::FocusPane::Resources
+                            && app.selected_module().is_some() =>
+                    {
+                        app.toggle_selected_module()
+                    }
                     KeyCode::Enter if app.focused_pane == app::FocusPane::BlastRadius => {
                         app.jump_to_selected_blast()
                     }

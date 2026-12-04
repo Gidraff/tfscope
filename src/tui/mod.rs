@@ -3,6 +3,8 @@ mod components;
 mod ui;
 
 use crate::graph::DependencyGraph;
+use crate::parser;
+use crate::watcher::{FileWatch, WatchEvent};
 use color_eyre::Result;
 use crossterm::{
     event::{self, Event, KeyCode, KeyModifiers},
@@ -10,10 +12,10 @@ use crossterm::{
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use ratatui::{backend::CrosstermBackend, Terminal};
-use std::io;
 use std::time::Duration;
+use std::{fs, io, sync::mpsc::TryRecvError};
 
-pub fn run(graph: DependencyGraph, source_name: String) -> Result<()> {
+pub fn run(graph: DependencyGraph, source_name: String, watch: Option<FileWatch>) -> Result<()> {
     enable_raw_mode()?;
     let terminal = match Terminal::new(CrosstermBackend::new(io::stdout())) {
         Ok(terminal) => terminal,
@@ -35,7 +37,11 @@ pub fn run(graph: DependencyGraph, source_name: String) -> Result<()> {
         return Err(error.into());
     }
 
-    let result = run_app(&mut session.terminal, app::App::new(graph, source_name));
+    let mut app = app::App::new(graph, source_name);
+    if watch.is_some() {
+        app.enable_watching();
+    }
+    let result = run_app(&mut session.terminal, app, watch);
     let restore_result = session.restore();
     result?;
     restore_result
@@ -74,8 +80,50 @@ impl Drop for TerminalSession {
     }
 }
 
-fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, mut app: app::App) -> Result<()> {
+fn run_app(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    mut app: app::App,
+    watch: Option<FileWatch>,
+) -> Result<()> {
+    let mut watch_disconnected = false;
     loop {
+        if let Some(watch) = &watch {
+            let mut reload_requested = false;
+            loop {
+                match watch.events.try_recv() {
+                    Ok(WatchEvent::Reload) => reload_requested = true,
+                    Ok(WatchEvent::Error(error)) => {
+                        app.set_watch_warning(format!("File watcher error: {error}"));
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        if !watch_disconnected {
+                            app.set_watch_warning("File watcher stopped unexpectedly".to_owned());
+                            watch_disconnected = true;
+                        }
+                        break;
+                    }
+                }
+            }
+
+            if reload_requested {
+                match fs::read_to_string(&watch.path) {
+                    Ok(raw) => match parser::parse_terraform_json(&raw) {
+                        Ok(resources) => {
+                            app.reload_graph(DependencyGraph::new(resources));
+                            app.record_reload();
+                        }
+                        Err(error) => {
+                            app.set_watch_warning(format!("Reload skipped: {error}"));
+                        }
+                    },
+                    Err(error) => {
+                        app.set_watch_warning(format!("Reload skipped: {error}"));
+                    }
+                }
+            }
+        }
+
         terminal.draw(|frame| ui::draw(frame, &mut app))?;
 
         if event::poll(Duration::from_millis(100))? {

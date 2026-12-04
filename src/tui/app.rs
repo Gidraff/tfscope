@@ -5,6 +5,7 @@ use nucleo_matcher::{
     Config, Matcher, Utf32Str,
 };
 use ratatui::widgets::ListState;
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::{collections::HashSet, fs, time::Instant};
 
 use color_eyre::{eyre::eyre, Result};
@@ -38,6 +39,9 @@ pub struct App {
     pub action_filters: [bool; 4],
     pub simulated_taints: HashSet<String>,
     export_status: Option<(String, Instant)>,
+    watching: bool,
+    last_reloaded: Option<String>,
+    watch_warning: Option<String>,
     addresses: Vec<String>,
     visible_addresses: Vec<String>,
     matcher: Matcher,
@@ -58,17 +62,7 @@ pub struct ActionCounts {
 
 impl App {
     pub fn new(graph: DependencyGraph, source_name: impl Into<String>) -> Self {
-        let mut action_counts = ActionCounts::default();
-        for resource in graph.resources() {
-            match resource.action {
-                crate::parser::Action::Create => action_counts.create += 1,
-                crate::parser::Action::Update => action_counts.update += 1,
-                crate::parser::Action::Delete => action_counts.delete += 1,
-                crate::parser::Action::Replace => action_counts.replace += 1,
-                crate::parser::Action::NoOp => action_counts.no_op += 1,
-                crate::parser::Action::Read => {}
-            }
-        }
+        let action_counts = action_counts(&graph);
         let addresses = graph
             .resources()
             .map(|resource| resource.address.clone())
@@ -93,12 +87,49 @@ impl App {
             action_filters: [false; 4],
             simulated_taints: HashSet::new(),
             export_status: None,
+            watching: false,
+            last_reloaded: None,
+            watch_warning: None,
             selected: 0,
             blast_selected: 0,
             list_state,
         };
         app.refresh_blast_entries();
         app
+    }
+
+    pub fn reload_graph(&mut self, graph: DependencyGraph) {
+        let selected_address = self
+            .selected_resource()
+            .map(|resource| resource.address.clone());
+        self.action_counts = action_counts(&graph);
+        self.addresses = graph
+            .resources()
+            .map(|resource| resource.address.clone())
+            .collect();
+        self.visible_addresses = self.addresses.clone();
+        self.selected = selected_address
+            .and_then(|address| {
+                self.addresses
+                    .iter()
+                    .position(|candidate| candidate == &address)
+            })
+            .unwrap_or(0);
+        self.graph = graph;
+        self.refresh_visible_addresses();
+    }
+
+    pub fn enable_watching(&mut self) {
+        self.watching = true;
+    }
+
+    pub fn record_reload(&mut self) {
+        self.last_reloaded = Some(current_time_hms());
+        self.watch_warning = None;
+    }
+
+    pub fn set_watch_warning(&mut self, warning: String) {
+        self.watch_warning = Some(warning);
     }
 
     pub fn selected_resource(&self) -> Option<&ResourceNode> {
@@ -392,6 +423,16 @@ impl App {
                 self.simulation_result().affected_count()
             ));
         }
+        if self.watching {
+            let status = self.last_reloaded.as_ref().map_or_else(
+                || "waiting for changes".to_owned(),
+                |time| format!("reloaded {time}"),
+            );
+            summary.push_str(&format!(" | WATCHING • {status}"));
+            if let Some(warning) = &self.watch_warning {
+                summary.push_str(&format!(" | WARNING: {warning}"));
+            }
+        }
         summary
     }
 
@@ -460,6 +501,35 @@ impl App {
             })
             .collect();
     }
+}
+
+fn action_counts(graph: &DependencyGraph) -> ActionCounts {
+    let mut counts = ActionCounts::default();
+    for resource in graph.resources() {
+        match resource.action {
+            Action::Create => counts.create += 1,
+            Action::Update => counts.update += 1,
+            Action::Delete => counts.delete += 1,
+            Action::Replace => counts.replace += 1,
+            Action::NoOp => counts.no_op += 1,
+            Action::Read => {}
+        }
+    }
+    counts
+}
+
+fn current_time_hms() -> String {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+        % 86_400;
+    format!(
+        "{:02}:{:02}:{:02}",
+        seconds / 3_600,
+        (seconds / 60) % 60,
+        seconds % 60
+    )
 }
 
 #[cfg(test)]
@@ -673,5 +743,51 @@ mod tests {
         app.toggle_simulated_taint();
         app.clear_simulated_taints();
         assert!(app.simulated_taints.is_empty());
+    }
+
+    #[test]
+    fn reload_preserves_selection_filters_search_and_simulated_taints() {
+        let graph = DependencyGraph::new(vec![
+            resource_with_action("aws_instance.app", Action::Update),
+            resource_with_action("aws_instance.worker", Action::Update),
+        ]);
+        let mut app = App::new(graph, "plan.json");
+        app.select_next();
+        app.simulated_taints
+            .insert("aws_instance.worker".to_owned());
+        app.action_filters[1] = true;
+        app.search_query = "worker".to_owned();
+
+        let reloaded = DependencyGraph::new(vec![
+            resource_with_action("aws_instance.app", Action::Update),
+            resource_with_action("aws_instance.worker", Action::Update),
+            resource_with_action("aws_instance.new", Action::Update),
+        ]);
+        app.reload_graph(reloaded);
+
+        assert_eq!(
+            app.selected_resource().unwrap().address,
+            "aws_instance.worker"
+        );
+        assert_eq!(app.search_query, "worker");
+        assert_eq!(app.action_filters, [false, true, false, false]);
+        assert!(app.simulated_taints.contains("aws_instance.worker"));
+        assert_eq!(app.visible_addresses(), &["aws_instance.worker".to_owned()]);
+    }
+
+    #[test]
+    fn watch_header_shows_reload_time_and_clears_transient_warning() {
+        let mut app = App::new(DependencyGraph::default(), "plan.json");
+        app.enable_watching();
+        assert!(app
+            .summary_header()
+            .contains("WATCHING • waiting for changes"));
+
+        app.set_watch_warning("Reload skipped".to_owned());
+        assert!(app.summary_header().contains("WARNING: Reload skipped"));
+
+        app.record_reload();
+        assert!(app.summary_header().contains("WATCHING • reloaded "));
+        assert!(!app.summary_header().contains("WARNING:"));
     }
 }

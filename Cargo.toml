@@ -18,3 +18,8 @@ petgraph = "0.7"
 nucleo-matcher = "0.3"
 color-eyre = "0.6"
 similar = "2.6"
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1

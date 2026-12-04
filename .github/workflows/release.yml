@@ -109,7 +109,7 @@ jobs:
             dist/tfscope-*
             dist/SHA256SUMS.txt
 
-   homebrew:
+  homebrew:
     name: Update Homebrew Tap
     needs: publish
     runs-on: ubuntu-latest
@@ -131,7 +131,7 @@ jobs:
       - name: Generate Formula/tfscope.rb
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          REPO="https://github.com{{ github.repository }}"
+          REPO="https://github.com/${{ github.repository }}"
 
           SHA_MAC_ARM=$(sha256sum "dist/tfscope-${GITHUB_REF_NAME}-aarch64-apple-darwin.tar.gz" | awk '{print $1}')
           SHA_MAC_X86=$(sha256sum "dist/tfscope-${GITHUB_REF_NAME}-x86_64-apple-darwin.tar.gz" | awk '{print $1}')

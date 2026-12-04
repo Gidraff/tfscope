@@ -1,0 +1,328 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.14.4",
+  "resource_changes": [
+    {
+      "address": "google_compute_network.main",
+      "type": "google_compute_network",
+      "name": "main",
+      "provider_name": "registry.terraform.io/hashicorp/google",
+      "change": {
+        "actions": ["no-op"],
+        "before": {
+          "name": "fitflow-prod-vpc",
+          "auto_create_subnetworks": false,
+          "routing_mode": "GLOBAL"
+        },
+        "after": {
+          "name": "fitflow-prod-vpc",
+          "auto_create_subnetworks": false,
+          "routing_mode": "GLOBAL"
+        }
+      }
+    },
+    {
+      "address": "google_compute_subnetwork.gke_nodes[\"us-central1\"]",
+      "type": "google_compute_subnetwork",
+      "name": "gke_nodes",
+      "provider_name": "registry.terraform.io/hashicorp/google",
+      "change": {
+        "actions": ["no-op"],
+        "before": {
+          "name": "fitflow-gke-us-central1",
+          "ip_cidr_range": "10.10.0.0/20",
+          "region": "us-central1",
+          "private_ip_google_access": true
+        },
+        "after": {
+          "name": "fitflow-gke-us-central1",
+          "ip_cidr_range": "10.10.0.0/20",
+          "region": "us-central1",
+          "private_ip_google_access": true
+        }
+      }
+    },
+    {
+      "address": "google_compute_subnetwork.gke_nodes[\"europe-west1\"]",
+      "type": "google_compute_subnetwork",
+      "name": "gke_nodes",
+      "provider_name": "registry.terraform.io/hashicorp/google",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "name": "fitflow-gke-europe-west1",
+          "ip_cidr_range": "10.20.0.0/20",
+          "region": "europe-west1",
+          "private_ip_google_access": false
+        },
+        "after": {
+          "name": "fitflow-gke-europe-west1",
+          "ip_cidr_range": "10.20.0.0/20",
+          "region": "europe-west1",
+          "private_ip_google_access": true
+        }
+      }
+    },
+    {
+      "address": "google_service_networking_connection.private_vpc",
+      "type": "google_service_networking_connection",
+      "name": "private_vpc",
+      "provider_name": "registry.terraform.io/hashicorp/google-beta",
+      "change": {
+        "actions": ["no-op"],
+        "before": {
+          "service": "https://googleapis.com",
+          "reserved_peering_ranges": ["fitflow-private-ip-alloc"]
+        },
+        "after": {
+          "service": "https://googleapis.com",
+          "reserved_peering_ranges": ["fitflow-private-ip-alloc"]
+        }
+      }
+    },
+    {
+      "address": "google_service_account.fitflow_api",
+      "type": "google_service_account",
+      "name": "fitflow_api",
+      "provider_name": "registry.terraform.io/hashicorp/google",
+      "change": {
+        "actions": ["no-op"],
+        "before": {
+          "account_id": "fitflow-api-workload",
+          "display_name": "FitFlow API Workload Identity SA"
+        },
+        "after": {
+          "account_id": "fitflow-api-workload",
+          "display_name": "FitFlow API Workload Identity SA"
+        }
+      }
+    },
+    {
+      "address": "google_project_iam_member.cloudsql_client",
+      "type": "google_project_iam_member",
+      "name": "cloudsql_client",
+      "provider_name": "registry.terraform.io/hashicorp/google",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {
+          "project": "fitflow-prod-391022",
+          "role": "roles/cloudsql.client",
+          "member": "serviceAccount:fitflow-api-workload@https://gserviceaccount.com"
+        }
+      }
+    },
+    {
+      "address": "random_password.cloudsql_root",
+      "type": "random_password",
+      "name": "cloudsql_root",
+      "provider_name": "registry.terraform.io/hashicorp/random",
+      "change": {
+        "actions": ["delete", "create"],
+        "before": {
+          "length": 24,
+          "special": false,
+          "result": "f8K9mP2xL9vQ4wR1zT7nB3cV"
+        },
+        "after": {
+          "length": 32,
+          "special": true,
+          "result": "9$kL#mP2@xQ9!vR4&zT7*nB3^cV8%wJ1"
+        },
+        "before_sensitive": { "result": true },
+        "after_sensitive": { "result": true }
+      }
+    },
+    {
+      "address": "google_sql_database_instance.postgres",
+      "type": "google_sql_database_instance",
+      "name": "postgres",
+      "provider_name": "registry.terraform.io/hashicorp/google",
+      "change": {
+        "actions": ["delete", "create"],
+        "before": {
+          "name": "fitflow-pg-prod-01",
+          "database_version": "POSTGRES_15",
+          "region": "us-central1",
+          "root_password": "f8K9mP2xL9vQ4wR1zT7nB3cV",
+          "settings": {
+            "tier": "db-custom-2-7680",
+            "availability_type": "ZONAL",
+            "disk_size": 50
+          }
+        },
+        "after": {
+          "name": "fitflow-pg-prod-02",
+          "database_version": "POSTGRES_16",
+          "region": "us-central1",
+          "root_password": "9$kL#mP2@xQ9!vR4&zT7*nB3^cV8%wJ1",
+          "settings": {
+            "tier": "db-custom-4-15360",
+            "availability_type": "REGIONAL",
+            "disk_size": 100
+          }
+        },
+        "before_sensitive": { "root_password": true },
+        "after_sensitive": { "root_password": true }
+      }
+    },
+    {
+      "address": "google_container_cluster.primary",
+      "type": "google_container_cluster",
+      "name": "primary",
+      "provider_name": "registry.terraform.io/hashicorp/google",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "name": "fitflow-gke-prod",
+          "location": "us-central1",
+          "min_master_version": "1.30.4-gke.1200",
+          "release_channel": { "channel": "REGULAR" }
+        },
+        "after": {
+          "name": "fitflow-gke-prod",
+          "location": "us-central1",
+          "min_master_version": "1.31.2-gke.1100",
+          "release_channel": { "channel": "REGULAR" }
+        }
+      }
+    },
+    {
+      "address": "google_container_node_pool.core_workers",
+      "type": "google_container_node_pool",
+      "name": "core_workers",
+      "provider_name": "registry.terraform.io/hashicorp/google",
+      "change": {
+        "actions": ["delete", "create"],
+        "before": {
+          "name": "core-workers-v1",
+          "node_count": 3,
+          "node_config": {
+            "machine_type": "e2-standard-4",
+            "disk_size_gb": 100,
+            "spot": false
+          }
+        },
+        "after": {
+          "name": "core-workers-v2",
+          "node_count": 4,
+          "node_config": {
+            "machine_type": "n2-standard-4",
+            "disk_size_gb": 150,
+            "spot": false
+          }
+        }
+      }
+    },
+    {
+      "address": "kubernetes_namespace.fitflow",
+      "type": "kubernetes_namespace",
+      "name": "fitflow",
+      "provider_name": "registry.terraform.io/hashicorp/kubernetes",
+      "change": {
+        "actions": ["no-op"],
+        "before": {
+          "metadata": {
+            "name": "fitflow-prod",
+            "labels": { "env": "production", "team": "platform" }
+          }
+        },
+        "after": {
+          "metadata": {
+            "name": "fitflow-prod",
+            "labels": { "env": "production", "team": "platform" }
+          }
+        }
+      }
+    },
+    {
+      "address": "kubernetes_secret.db_credentials",
+      "type": "kubernetes_secret",
+      "name": "db_credentials",
+      "provider_name": "registry.terraform.io/hashicorp/kubernetes",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "metadata": { "name": "fitflow-db-secret", "namespace": "fitflow-prod" },
+          "data": {
+            "DB_HOST": "10.10.4.12",
+            "DB_PASSWORD": "f8K9mP2xL9vQ4wR1zT7nB3cV"
+          }
+        },
+        "after": {
+          "metadata": { "name": "fitflow-db-secret", "namespace": "fitflow-prod" },
+          "data": {
+            "DB_HOST": "10.10.4.18",
+            "DB_PASSWORD": "9$kL#mP2@xQ9!vR4&zT7*nB3^cV8%wJ1"
+          }
+        },
+        "before_sensitive": { "data": { "DB_PASSWORD": true } },
+        "after_sensitive": { "data": { "DB_PASSWORD": true } }
+      }
+    },
+    {
+      "address": "helm_release.fitflow_api",
+      "type": "helm_release",
+      "name": "fitflow_api",
+      "provider_name": "registry.terraform.io/hashicorp/helm",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "name": "fitflow-api",
+          "namespace": "fitflow-prod",
+          "chart": "fitflow-backend",
+          "version": "1.12.0",
+          "values": ["replicas: 3\nimageTag: v1.12.0\n"]
+        },
+        "after": {
+          "name": "fitflow-api",
+          "namespace": "fitflow-prod",
+          "chart": "fitflow-backend",
+          "version": "1.14.2",
+          "values": ["replicas: 5\nimageTag: v1.14.2\n"]
+        }
+      }
+    },
+    {
+      "address": "null_resource.run_db_migrations",
+      "type": "null_resource",
+      "name": "run_db_migrations",
+      "provider_name": "registry.terraform.io/hashicorp/null",
+      "change": {
+        "actions": ["delete", "create"],
+        "before": {
+          "triggers": {
+            "release_version": "1.12.0",
+            "db_instance": "fitflow-pg-prod-01"
+          }
+        },
+        "after": {
+          "triggers": {
+            "release_version": "1.14.2",
+            "db_instance": "fitflow-pg-prod-02"
+          }
+        }
+      }
+    },
+    {
+      "address": "google_dns_record_set.api_endpoint",
+      "type": "google_dns_record_set",
+      "name": "api_endpoint",
+      "provider_name": "registry.terraform.io/hashicorp/google",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "name": "api.fitflow.io.",
+          "type": "A",
+          "ttl": 300,
+          "rrdatas": ["34.117.88.10"]
+        },
+        "after": {
+          "name": "api.fitflow.io.",
+          "type": "A",
+          "ttl": 60
+        }
+      }
+    }
+  ]
+}

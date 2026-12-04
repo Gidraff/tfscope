@@ -1,86 +1,78 @@
 # tfscope
 
-`tfscope` is an interactive Terminal User Interface (TUI) for exploring, analyzing, and visualizing Terraform and OpenTofu plans (`plan.json`) and state files (`.tfstate`). Built in Rust with `ratatui` and `petgraph`, it provides deep visibility into infrastructure changes, dependency graphs, attribute diffs, and blast radius calculations before applying updates.
+**Interactive terminal UI for exploring Terraform & OpenTofu plans, state files, and cascading blast radii.**
 
----
+![tfscope demo](assets/demo.gif)
+
+Reading a 2,000-line `terraform plan` JSON output or tracing downstream dependencies in `.tfstate` during an incident or PR review is slow and error-prone. `tfscope` turns Terraform/OpenTofu JSON into an interactive 3-pane dependency explorer right in your terminal—with zero cloud credentials required.
 
 ## Features
 
-- **Plan & State Exploration**: Parse and inspect Terraform/OpenTofu JSON plan files or state files interactively.
-- **Dependency Graph Visualization**: Analyze resource dependencies and graph topologies powered by `petgraph`.
-- **Blast Radius Analysis**: Understand the downstream impact of modifying or destroying specific resources.
-- **Attribute Diff Inspector**: View detailed property changes (additions, modifications, and deletions) for each resource.
-- **Fast Fuzzy Search**: Lightning-fast resource filtering using `nucleo-matcher`.
-- **Demo Mode**: Test drive the UI instantly with built-in sample infrastructure data (`--demo`).
-
----
+* **Zero-Config Ingestion:** Pipe directly from `terraform show -json` via `stdin`, open local `plan.json` or `.tfstate` files, or test immediately with `--demo`.
+* **Topological Blast-Radius Tree:** Powered by `petgraph`, visualizing both upstream dependencies (`depends_on`) and cascading downstream impacts in topological depth order.
+* **Secret-Safe Diff & State Inspector:** Automatically masks `before_sensitive` and `after_sensitive` fields as `[REDACTED]` by default, with a single-key toggle (`s`) to reveal when needed.
+* **Instant Fuzzy Search & Action Filters:** Filter hundreds of resources in milliseconds using `nucleo-matcher` (`/`) or isolate `create`, `update`, `delete`, and `replace` actions (`1`–`4`).
+* **One-Key PR Checklist Export:** Press `e` to export a Markdown impact checklist (`tfscope-impact.md`)—with secrets strictly redacted—ready to paste into GitHub/GitLab PR descriptions.
 
 ## Installation
 
-Ensure you have Rust (edition 2021 or later) installed on your system.
-
+### From Source (Cargo)
 ```bash
-# Clone the repository
-git clone https://github.com/Gidraff/tfscope.git
-cd tfscope
-
-# Build and install the binary locally
-cargo install --path .
+cargo install --git https://github.com
 ```
 
----
+### Build Locally
+```bash
+git clone https://github.com.git
+cd tfscope
+cargo build --release
+```
 
-## Usage
+## Quick Start
 
-You can load `tfscope` in three ways:
+Try `tfscope` immediately with the built-in multi-tier AWS sample plan:
+```bash
+tfscope --demo
+```
 
-1. **Demo Mode** (no file required):
-   ```bash
-   tfscope --demo
-   ```
+### Real-World Workflows
 
-2. **Loading a Plan or State JSON File**:
-   ```bash
-   terraform plan -out=tfplan.binary
-   terraform show -json tfplan.binary > plan.json
-   tfscope plan.json
-   ```
+**Inspect a Terraform / OpenTofu plan via pipe:**
+```bash
+terraform plan -out=tfplan
+terraform show -json tfplan | tfscope
+```
 
-3. **Piping via STDIN**:
-   ```bash
-   terraform show -json tfplan.binary | tfscope
-   ```
+**Open a saved plan JSON or state file directly:**
+```bash
+tfscope plan.json
+tfscope terraform.tfstate
+```
 
----
-
-## Keyboard Shortcuts
+## Keybindings
 
 | Key | Action |
-|-----|--------|
-| `q` / `Ctrl+C` | Quit application |
-| `↑` / `↓` or `k` / `j` | Navigate resource list / graph |
-| `/` | Filter / search resources |
-| `Enter` | Inspect selected resource details and diffs |
-| `Tab` | Switch between tabs (Overview, Graph, Diff, Blast Radius) |
-| `?` | Toggle help overlay |
+| :--- | :--- |
+| `j` / `k` or `↑` / `↓` | Navigate resource list |
+| `Tab` / `h` / `l` | Switch focus between panes |
+| `Enter` | Jump to selected node in Blast Radius pane |
+| `Ctrl+d` / `Ctrl+u` | Scroll Diff / Attribute pane |
+| `/` | Fuzzy search resources by address or type |
+| `1` / `2` / `3` / `4` | Filter by action (`+` Create, `~` Update, `-` Delete, `-/+` Replace) |
+| `0` / `Esc` | Reset active filters / exit search |
+| `s` | Toggle sensitive value redaction (`[MASKED]` / `[REVEALED]`) |
+| `e` | Export selected blast radius to `tfscope-impact.md` |
+| `q` | Quit |
 
----
+## Architecture
 
-## Project Architecture
-
-- **`src/main.rs`**: CLI entry point and argument parsing using `clap`.
-- **`src/parser/`**: Parsers for Terraform JSON plan and state schemas.
-- **`src/graph/`**: Dependency graph construction and topological/blast-radius analysis via `petgraph`.
-- **`src/tui/`**: TUI layout, event handling, components, and state management powered by `ratatui` and `crossterm`.
-
----
-
-## Contributing
-
-Contributions are welcome! Please feel free to submit issues or pull requests.
-
----
+```text
+src/
+├── parser/   # Unified ResourceNode normalization for plan.json & .tfstate v4
+├── graph/    # petgraph DAG construction & topological blast-radius traversal
+└── tui/      # Ratatui 3-pane UI, secret-redacting diff renderer, and input loop
+```
 
 ## License
 
-Licensed under the [MIT License](LICENSE).
+MIT

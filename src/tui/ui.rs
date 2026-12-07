@@ -1,3 +1,4 @@
+use super::theme;
 use crate::parser::{Action, ResourceNode};
 use crate::tui::app::{App, BlastEntry, FocusPane, ResourceListRow};
 use crate::tui::components::diff_lines;
@@ -5,7 +6,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, List, ListItem, Paragraph, Wrap},
+    widgets::{Block, BorderType, Borders, List, ListItem, Paragraph, Wrap},
     Frame,
 };
 
@@ -55,9 +56,7 @@ fn draw_resources(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
                 let marker = if *collapsed { "▸" } else { "▾" };
                 Some(ListItem::new(Line::from(Span::styled(
                     format!("{marker} {module} ({action_summary})"),
-                    Style::default()
-                        .fg(Color::Cyan)
-                        .add_modifier(Modifier::BOLD),
+                    theme::module_header(),
                 ))))
             }
             ResourceListRow::Resource { address, indented } => {
@@ -71,19 +70,9 @@ fn draw_resources(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
                     Span::raw(resource.address.clone()),
                 ];
                 if simulation.root_taints.contains(&resource.address) {
-                    spans.push(Span::styled(
-                        " [TAINT -/+]",
-                        Style::default()
-                            .fg(Color::Magenta)
-                            .add_modifier(Modifier::BOLD),
-                    ));
+                    spans.push(Span::styled(" [TAINT -/+]", theme::taint_badge()));
                 } else if simulation.cascaded.contains(&resource.address) {
-                    spans.push(Span::styled(
-                        " [CASCADE -/+]",
-                        Style::default()
-                            .fg(Color::Yellow)
-                            .add_modifier(Modifier::BOLD),
-                    ));
+                    spans.push(Span::styled(" [CASCADE -/+]", theme::cascade_badge()));
                 }
                 Some(ListItem::new(Line::from(spans)))
             }
@@ -91,18 +80,12 @@ fn draw_resources(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         .collect::<Vec<_>>();
 
     let list = List::new(items)
-        .block(
-            Block::default()
-                .title(app.resources_title())
-                .borders(Borders::ALL)
-                .border_style(focus_border(app.focused_pane == FocusPane::Resources)),
-        )
-        .highlight_style(
-            Style::default()
-                .bg(Color::DarkGray)
-                .add_modifier(Modifier::BOLD),
-        )
-        .highlight_symbol("› ");
+        .block(pane_block(
+            app.resources_title(),
+            app.focused_pane == FocusPane::Resources,
+        ))
+        .highlight_style(theme::resource_selection())
+        .highlight_symbol("▌  ");
     frame.render_stateful_widget(list, area, &mut app.list_state);
 }
 
@@ -131,12 +114,7 @@ fn draw_diff(
     );
     frame.render_widget(
         Paragraph::new(lines)
-            .block(
-                Block::default()
-                    .title(title)
-                    .borders(Borders::ALL)
-                    .border_style(focus_border(focused)),
-            )
+            .block(pane_block(title, focused))
             .wrap(Wrap { trim: false })
             .scroll((diff_scroll, 0)),
         area,
@@ -167,12 +145,7 @@ fn draw_blast_radius(frame: &mut Frame<'_>, app: &App, area: Rect) {
         } else {
             upstream_items
         })
-        .block(
-            Block::default()
-                .title(" Upstream Dependencies (depends_on) ")
-                .borders(Borders::ALL)
-                .border_style(focus_border(focused)),
-        )
+        .block(pane_block(" Upstream Dependencies (depends_on) ", focused))
         .highlight_style(
             Style::default()
                 .bg(Color::DarkGray)
@@ -198,15 +171,10 @@ fn draw_blast_radius(frame: &mut Frame<'_>, app: &App, area: Rect) {
     let affected_count = app.downstream_entries.len().saturating_sub(1);
     frame.render_stateful_widget(
         List::new(downstream_items)
-            .block(
-                Block::default()
-                    .title(format!(
-                        " Downstream Blast Radius ({} affected) ",
-                        affected_count
-                    ))
-                    .borders(Borders::ALL)
-                    .border_style(focus_border(focused)),
-            )
+            .block(pane_block(
+                format!(" Downstream Blast Radius ({} affected) ", affected_count),
+                focused,
+            ))
             .highlight_style(
                 Style::default()
                     .bg(Color::DarkGray)
@@ -245,28 +213,34 @@ fn blast_item(
         })
         .unwrap_or_else(|| Span::raw("  "));
     ListItem::new(Line::from(vec![
-        Span::styled(prefix, Style::default().fg(Color::Yellow)),
+        Span::styled(prefix, theme::blast_prefix()),
         action,
         Span::raw(entry.address.clone()),
     ]))
 }
 
-fn focus_border(focused: bool) -> Style {
-    if focused {
-        Style::default().fg(Color::Cyan)
+fn pane_block<'a>(title: impl Into<Line<'a>>, focused: bool) -> Block<'a> {
+    let border_type = if focused {
+        BorderType::Rounded
     } else {
-        Style::default()
-    }
+        BorderType::Plain
+    };
+    Block::default()
+        .title(title)
+        .title_style(theme::pane_title(focused))
+        .borders(Borders::ALL)
+        .border_type(border_type)
+        .border_style(theme::pane_border(focused))
 }
 
 fn action_style(action: &Action) -> Style {
     let color = match action {
-        Action::Create => Color::Green,
-        Action::Update => Color::Yellow,
-        Action::Delete => Color::Red,
-        Action::Replace => Color::Magenta,
-        Action::Read => Color::Cyan,
-        Action::NoOp => Color::DarkGray,
+        Action::Create => theme::ACTION_CREATE,
+        Action::Update => theme::ACTION_UPDATE,
+        Action::Delete => theme::ACTION_DESTROY,
+        Action::Replace => theme::ACTION_REPLACE,
+        Action::Read => theme::ACTION_READ,
+        Action::NoOp => theme::ACTION_NO_OP,
     };
     Style::default().fg(color).add_modifier(Modifier::BOLD)
 }

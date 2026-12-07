@@ -1,5 +1,6 @@
 mod app;
 mod components;
+mod theme;
 mod ui;
 
 use crate::graph::DependencyGraph;

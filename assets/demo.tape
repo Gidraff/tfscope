@@ -45,7 +45,15 @@ Sleep 1.5s
 Type "D"
 Sleep 800ms
 
-# 5. Show the module-grouped tree and collapse/expand the root group
+# 5. Cycle through the panes to show focused cyan rounded borders
+Tab
+Sleep 1s
+Tab
+Sleep 1s
+Tab
+Sleep 800ms
+
+# 6. Show the module-grouped tree and collapse/expand the root group
 Type "m"
 Sleep 800ms
 Up
@@ -56,11 +64,11 @@ Sleep 800ms
 Type "m"
 Sleep 800ms
 
-# 6. Filter by destructive/replace actions ('4')
+# 7. Filter by destructive/replace actions ('4')
 Type "4"
 Sleep 1.5s
 
-# 7. Reset filters ('0') and use fuzzy search ('/')
+# 8. Reset filters ('0') and use fuzzy search ('/')
 Type "0"
 Sleep 600ms
 Type "/"
@@ -70,7 +78,7 @@ Sleep 1s
 Enter
 Sleep 1.2s
 
-# 8. Clear search ('Esc') and export PR impact checklist ('e')
+# 9. Clear search ('Esc') and export PR impact checklist ('e')
 Escape
 Sleep 600ms
 Type "e"

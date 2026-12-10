@@ -1,7 +1,7 @@
 use super::theme;
 use crate::parser::{Action, ResourceNode};
 use crate::tui::app::{App, BlastEntry, FocusPane, ResourceListRow};
-use crate::tui::components::diff_lines;
+use crate::tui::components::{diff_lines, HeaderBanner, HEADER_HEIGHT};
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
@@ -14,7 +14,7 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
     let areas = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(1),
+            Constraint::Length(HEADER_HEIGHT),
             Constraint::Min(3),
             Constraint::Length(1),
         ])
@@ -38,7 +38,7 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
         panes[1],
     );
     draw_blast_radius(frame, app, panes[2]);
-    frame.render_widget(Paragraph::new(app.summary_header()), areas[0]);
+    frame.render_widget(HeaderBanner::new(app), areas[0]);
     frame.render_widget(Paragraph::new(app.footer_text()), areas[2]);
 }
 
@@ -243,4 +243,18 @@ fn action_style(action: &Action) -> Style {
         Action::NoOp => theme::ACTION_NO_OP,
     };
     Style::default().fg(color).add_modifier(Modifier::BOLD)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::{backend::TestBackend, Terminal};
+
+    #[test]
+    fn draw_handles_compact_terminal_dimensions() {
+        let mut terminal = Terminal::new(TestBackend::new(40, 8)).unwrap();
+        let mut app = App::new(crate::graph::DependencyGraph::default(), "plan.json");
+
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+    }
 }

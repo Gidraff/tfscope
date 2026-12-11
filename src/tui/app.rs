@@ -1,11 +1,11 @@
-use crate::graph::{DependencyGraph, SimulationResult};
+use crate::graph::{is_high_risk, DependencyGraph, SimulationResult};
 use crate::parser::{Action, ResourceNode};
 use nucleo_matcher::{
     pattern::{CaseMatching, Normalization, Pattern},
     Config, Matcher, Utf32Str,
 };
 use ratatui::widgets::ListState;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{collections::HashSet, fs, time::Instant};
 
@@ -60,6 +60,8 @@ pub struct App {
     pub simulated_taints: HashSet<String>,
     pub group_by_module: bool,
     pub collapsed_modules: HashSet<String>,
+    risk_scores: HashMap<String, u8>,
+    sort_by_risk: bool,
     export_status: Option<(String, Instant)>,
     watching: bool,
     last_reloaded: Option<String>,
@@ -86,6 +88,15 @@ pub struct ActionCounts {
 impl App {
     pub fn new(graph: DependencyGraph, source_name: impl Into<String>) -> Self {
         let action_counts = action_counts(&graph);
+        let risk_scores = graph
+            .resources()
+            .map(|resource| {
+                (
+                    resource.address.clone(),
+                    graph.risk_score(&resource.address),
+                )
+            })
+            .collect();
         let addresses = graph
             .resources()
             .map(|resource| resource.address.clone())
@@ -118,6 +129,8 @@ impl App {
             simulated_taints: HashSet::new(),
             group_by_module: false,
             collapsed_modules: HashSet::new(),
+            risk_scores,
+            sort_by_risk: false,
             export_status: None,
             watching: false,
             last_reloaded: None,
@@ -133,6 +146,15 @@ impl App {
     pub fn reload_graph(&mut self, graph: DependencyGraph) {
         let selection = self.selection_key();
         self.action_counts = action_counts(&graph);
+        self.risk_scores = graph
+            .resources()
+            .map(|resource| {
+                (
+                    resource.address.clone(),
+                    graph.risk_score(&resource.address),
+                )
+            })
+            .collect();
         self.addresses = graph
             .resources()
             .map(|resource| resource.address.clone())
@@ -260,6 +282,7 @@ impl App {
     pub fn cancel_search(&mut self) {
         self.search_query.clear();
         self.search_active = false;
+        self.sort_by_risk = false;
         self.reset_action_filters();
     }
 
@@ -278,7 +301,23 @@ impl App {
     pub fn reset_all_filters(&mut self) {
         self.search_query.clear();
         self.search_active = false;
+        self.sort_by_risk = false;
         self.reset_action_filters();
+    }
+
+    pub fn toggle_risk_sort(&mut self) {
+        self.sort_by_risk = !self.sort_by_risk;
+        self.refresh_visible_addresses();
+    }
+
+    pub fn risk_sort_enabled(&self) -> bool {
+        self.sort_by_risk
+    }
+
+    pub fn is_high_risk(&self, address: &str) -> bool {
+        self.risk_scores
+            .get(address)
+            .is_some_and(|score| is_high_risk(*score))
     }
 
     pub fn has_action_filters(&self) -> bool {
@@ -352,13 +391,22 @@ impl App {
             } else {
                 0
             };
-            matches.push((address.clone(), score));
+            let risk_score = self.risk_scores.get(address).copied().unwrap_or_default();
+            matches.push((address.clone(), score, risk_score));
         }
 
-        if pattern.is_some() {
+        if self.sort_by_risk {
+            matches.sort_by(|left, right| {
+                right
+                    .2
+                    .cmp(&left.2)
+                    .then_with(|| right.1.cmp(&left.1))
+                    .then_with(|| left.0.cmp(&right.0))
+            });
+        } else if pattern.is_some() {
             matches.sort_by(|left, right| right.1.cmp(&left.1));
         }
-        self.visible_addresses = matches.into_iter().map(|(address, _)| address).collect();
+        self.visible_addresses = matches.into_iter().map(|(address, _, _)| address).collect();
         self.rebuild_visible_rows(selection);
     }
 
@@ -381,14 +429,28 @@ impl App {
                     .push(address.clone());
             }
             let mut groups: Vec<_> = groups.into_iter().collect();
-            groups.sort_by(
-                |(left, _), (right, _)| match (left.as_str(), right.as_str()) {
-                    ("root", "root") => std::cmp::Ordering::Equal,
-                    ("root", _) => std::cmp::Ordering::Less,
-                    (_, "root") => std::cmp::Ordering::Greater,
-                    _ => left.cmp(right),
-                },
-            );
+            if self.sort_by_risk {
+                groups.sort_by(|(left, left_addresses), (right, right_addresses)| {
+                    let left_score = left_addresses
+                        .iter()
+                        .filter_map(|address| self.risk_scores.get(address))
+                        .max();
+                    let right_score = right_addresses
+                        .iter()
+                        .filter_map(|address| self.risk_scores.get(address))
+                        .max();
+                    right_score.cmp(&left_score).then_with(|| left.cmp(right))
+                });
+            } else {
+                groups.sort_by(
+                    |(left, _), (right, _)| match (left.as_str(), right.as_str()) {
+                        ("root", "root") => std::cmp::Ordering::Equal,
+                        ("root", _) => std::cmp::Ordering::Less,
+                        (_, "root") => std::cmp::Ordering::Greater,
+                        _ => left.cmp(right),
+                    },
+                );
+            }
 
             let expand_matches =
                 !self.search_query.is_empty() || self.action_filters.iter().any(|active| *active);
@@ -632,12 +694,9 @@ impl App {
             return format!("Search: /{} • Enter: apply • Esc: clear", self.search_query);
         }
         format!(
-            "j/k: nav • Tab/h/l: pane • Enter: jump/toggle • J/K: diff • /: filter • 1-4: actions • m: modules • Space: toggle • c/C: collapse/expand • d: sim taint • D: clear • s: secrets [{}] • e: export • q: quit",
-            if self.show_secrets {
-                "REVEALED"
-            } else {
-                "MASKED"
-            }
+            "j/k: nav • Tab/h/l: pane • Enter: jump/toggle • J/K: diff • /: filter • 1-4: actions • r: sort risk [{}] • m: modules • Space: toggle • c/C: collapse/expand • d: sim taint • D: clear • s: secrets [{}] • e: export • q: quit",
+            if self.sort_by_risk { "ON" } else { "OFF" },
+            if self.show_secrets { "REVEALED" } else { "MASKED" }
         )
     }
 
@@ -790,6 +849,111 @@ mod tests {
     }
 
     #[test]
+    fn risk_sort_orders_highest_risk_first_and_toggles_back_to_default() {
+        let graph = DependencyGraph::new(vec![
+            resource_with_action("aws_instance.normal", Action::Update),
+            resource_with_type("aws_kms_key.root", "aws_kms_key", Action::Update, &[]),
+            resource_with_action("aws_instance.delete", Action::Delete),
+            resource_with_dependencies(
+                "aws_instance.dep_a",
+                Action::NoOp,
+                &["aws_instance.delete"],
+            ),
+            resource_with_dependencies("aws_instance.dep_b", Action::NoOp, &["aws_instance.dep_a"]),
+            resource_with_dependencies("aws_instance.dep_c", Action::NoOp, &["aws_instance.dep_b"]),
+        ]);
+        let mut app = App::new(graph, "test.json");
+        let original_order = app.visible_addresses.clone();
+
+        app.toggle_risk_sort();
+        assert!(app.risk_sort_enabled());
+        assert_eq!(
+            app.selected_resource().unwrap().address,
+            "aws_instance.normal"
+        );
+        assert_eq!(
+            app.visible_addresses,
+            [
+                "aws_instance.delete",
+                "aws_kms_key.root",
+                "aws_instance.normal",
+                "aws_instance.dep_a",
+                "aws_instance.dep_b",
+                "aws_instance.dep_c",
+            ]
+        );
+
+        app.toggle_risk_sort();
+        assert!(!app.risk_sort_enabled());
+        assert_eq!(app.visible_addresses, original_order);
+    }
+
+    #[test]
+    fn resetting_filters_clears_risk_sort_and_restores_default_order() {
+        let graph = DependencyGraph::new(vec![
+            resource_with_action("aws_instance.normal", Action::Update),
+            resource_with_type("aws_kms_key.root", "aws_kms_key", Action::Update, &[]),
+        ]);
+        let mut app = App::new(graph, "test.json");
+
+        app.toggle_risk_sort();
+        app.reset_all_filters();
+
+        assert!(!app.risk_sort_enabled());
+        assert_eq!(
+            app.visible_addresses,
+            ["aws_instance.normal", "aws_kms_key.root"]
+        );
+    }
+
+    #[test]
+    fn risk_sort_reorders_module_groups_by_their_highest_risk_resource() {
+        let graph = DependencyGraph::new(vec![
+            resource_with_type(
+                "module.routine.aws_instance.web",
+                "aws_instance",
+                Action::Update,
+                &[],
+            ),
+            resource_with_type(
+                "module.critical.aws_db_instance.orders",
+                "aws_db_instance",
+                Action::Update,
+                &[],
+            ),
+        ]);
+        let mut app = App::new(graph, "test.json");
+
+        app.toggle_module_grouping();
+        app.toggle_risk_sort();
+
+        assert!(matches!(
+            &app.visible_rows[0],
+            ResourceListRow::ModuleHeader { module, .. } if module == "module.critical"
+        ));
+    }
+
+    #[test]
+    fn cancelling_search_clears_risk_sort() {
+        let graph = DependencyGraph::new(vec![
+            resource_with_action("aws_instance.normal", Action::Update),
+            resource_with_type("aws_kms_key.root", "aws_kms_key", Action::Update, &[]),
+        ]);
+        let mut app = App::new(graph, "test.json");
+
+        app.toggle_risk_sort();
+        app.begin_search();
+        app.append_search_char('k');
+        app.cancel_search();
+
+        assert!(!app.risk_sort_enabled());
+        assert_eq!(
+            app.visible_addresses,
+            ["aws_instance.normal", "aws_kms_key.root"]
+        );
+    }
+
+    #[test]
     fn empty_graph_has_no_selected_resource() {
         let mut app = App::new(DependencyGraph::default(), "empty");
         app.select_next();
@@ -828,6 +992,7 @@ mod tests {
             "tfscope • plan.json | +1 create  ~1 update  -1 delete  -/+1 replace  (1 no-op)"
         );
         assert!(app.footer_text().contains("s: secrets [MASKED]"));
+        assert!(app.footer_text().contains("r: sort risk"));
         app.toggle_secrets();
         assert!(app.footer_text().contains("s: secrets [REVEALED]"));
     }

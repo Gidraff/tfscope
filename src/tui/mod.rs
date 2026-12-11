@@ -142,7 +142,11 @@ fn run_app(
 
                 match key.code {
                     KeyCode::Char('q') => return Ok(()),
-                    KeyCode::Esc if app.has_action_filters() || !app.search_query.is_empty() => {
+                    KeyCode::Esc
+                        if app.has_action_filters()
+                            || !app.search_query.is_empty()
+                            || app.risk_sort_enabled() =>
+                    {
                         app.reset_all_filters()
                     }
                     KeyCode::Esc => return Ok(()),
@@ -152,6 +156,7 @@ fn run_app(
                     KeyCode::Char('2') => app.toggle_action_filter(1),
                     KeyCode::Char('3') => app.toggle_action_filter(2),
                     KeyCode::Char('4') => app.toggle_action_filter(3),
+                    KeyCode::Char('r') => app.toggle_risk_sort(),
                     KeyCode::Char('m') => app.toggle_module_grouping(),
                     KeyCode::Char('c') => app.collapse_all_modules(),
                     KeyCode::Char('C') => app.expand_all_modules(),

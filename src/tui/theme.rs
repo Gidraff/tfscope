@@ -12,6 +12,7 @@ pub const ACTION_READ: Color = Color::Rgb(91, 195, 220);
 
 pub const TAINT_BADGE: Color = Color::Rgb(245, 122, 190);
 pub const CASCADE_BADGE: Color = Color::Rgb(245, 194, 92);
+pub const RISK_BADGE: Color = Color::Rgb(245, 111, 105);
 
 pub const SELECTION_BACKGROUND: Color = Color::Rgb(35, 49, 64);
 pub const SELECTION_MARKER: Color = Color::Rgb(72, 210, 245);
@@ -56,6 +57,10 @@ pub fn cascade_badge() -> Style {
     Style::default()
         .fg(CASCADE_BADGE)
         .add_modifier(Modifier::BOLD)
+}
+
+pub fn risk_badge() -> Style {
+    Style::default().fg(RISK_BADGE).add_modifier(Modifier::BOLD)
 }
 
 pub fn blast_prefix() -> Style {

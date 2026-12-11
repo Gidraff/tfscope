@@ -34,6 +34,8 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
         app.selected_resource(),
         app.show_secrets,
         app.diff_scroll,
+        app.selected_resource()
+            .is_some_and(|resource| app.is_high_risk(&resource.address)),
         app.focused_pane == FocusPane::Diff,
         panes[1],
     );
@@ -74,6 +76,9 @@ fn draw_resources(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
                 } else if simulation.cascaded.contains(&resource.address) {
                     spans.push(Span::styled(" [CASCADE -/+]", theme::cascade_badge()));
                 }
+                if app.is_high_risk(address) {
+                    spans.push(Span::styled(" [HIGH RISK]", theme::risk_badge()));
+                }
                 Some(ListItem::new(Line::from(spans)))
             }
         })
@@ -94,12 +99,20 @@ fn draw_diff(
     resource: Option<&ResourceNode>,
     show_secrets: bool,
     diff_scroll: u16,
+    high_risk: bool,
     focused: bool,
     area: Rect,
 ) {
     let title = resource.map_or_else(
         || " Diff ".to_owned(),
-        |resource| format!(" Diff · {} {} ", resource.action.symbol(), resource.address),
+        |resource| {
+            let risk_badge = if high_risk { " [HIGH RISK]" } else { "" };
+            format!(
+                " Diff · {} {}{risk_badge} ",
+                resource.action.symbol(),
+                resource.address
+            )
+        },
     );
     let lines = resource.map_or_else(
         || vec![Line::from("Select a resource to inspect its changes.")],
@@ -248,13 +261,47 @@ fn action_style(action: &Action) -> Style {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        graph::DependencyGraph,
+        parser::{Action, ResourceNode},
+    };
     use ratatui::{backend::TestBackend, Terminal};
+    use serde_json::Value;
 
     #[test]
     fn draw_handles_compact_terminal_dimensions() {
         let mut terminal = Terminal::new(TestBackend::new(40, 8)).unwrap();
-        let mut app = App::new(crate::graph::DependencyGraph::default(), "plan.json");
+        let mut app = App::new(DependencyGraph::default(), "plan.json");
 
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+    }
+
+    #[test]
+    fn high_risk_badge_appears_in_resource_list_and_inspector_title() {
+        let graph = DependencyGraph::new(vec![ResourceNode {
+            address: "aws_db_instance.orders".to_owned(),
+            resource_type: "aws_db_instance".to_owned(),
+            name: "orders".to_owned(),
+            provider: "test".to_owned(),
+            action: Action::Replace,
+            before: Value::Null,
+            after: Value::Null,
+            before_sensitive: Value::Null,
+            after_sensitive: Value::Null,
+            depends_on: Vec::new(),
+        }]);
+        let mut app = App::new(graph, "plan.json");
+        let mut terminal = Terminal::new(TestBackend::new(160, 30)).unwrap();
+
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert_eq!(rendered.matches("[HIGH RISK]").count(), 2);
     }
 }

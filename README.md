@@ -79,13 +79,18 @@ tfscope terraform.tfstate
 | `Ctrl+d` / `Ctrl+u` | Scroll Diff / Attribute pane |
 | `/` | Fuzzy search resources by address or type |
 | `1` / `2` / `3` / `4` | Filter by action (`+` Create, `~` Update, `-` Delete, `-/+` Replace) |
-| `0` / `Esc` | Reset active filters / exit search |
+| `r` | Toggle sorting by risk score (highest risk first) |
+| `0` / `Esc` | Reset active filters and risk sorting / exit search |
 | `s` | Toggle sensitive value redaction (`[MASKED]` / `[REVEALED]`) |
 | `d` / `D` | Toggle simulated taint on selected resource / clear all simulated taints |
 | `m` | Toggle module-grouped tree view |
 | `c` / `C` | Collapse all modules / expand all modules |
 | `e` | Export selected blast radius to `tfscope-impact.md` |
 | `q` | Quit |
+
+Risk scores start at 1 for create/update and 2 for delete/replace. Critical stateful
+resource types, IAM policies, and open `0.0.0.0/0` ingress each add 3 points; three
+or more downstream dependents add 2 points. Scores of 4 or higher receive `[HIGH RISK]`.
 
 ## Architecture
 

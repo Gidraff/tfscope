@@ -99,6 +99,19 @@ impl DependencyGraph {
         self.traverse(address, Direction::Outgoing)
     }
 
+    /// Returns a risk score based on the change, resource type, security exposure, and dependents.
+    pub fn risk_score(&self, address: &str) -> u8 {
+        let Some(resource) = self.resource(address) else {
+            return 0;
+        };
+        let downstream_count = if self.has_three_or_more_downstream(address) {
+            3
+        } else {
+            0
+        };
+        super::risk::score_resource(resource, downstream_count)
+    }
+
     /// Simulates replacements for tainted roots and all transitively dependent resources.
     pub fn simulate_taints(&self, tainted: &HashSet<String>) -> SimulationResult {
         let root_taints: HashSet<_> = tainted
@@ -153,6 +166,28 @@ impl DependencyGraph {
             }
         }
         traversal
+    }
+
+    fn has_three_or_more_downstream(&self, address: &str) -> bool {
+        let Some(&start) = self.address_to_index.get(address) else {
+            return false;
+        };
+
+        let mut queue = VecDeque::from([start]);
+        let mut visited = HashSet::from([start]);
+        let mut downstream_count = 0;
+        while let Some(index) = queue.pop_front() {
+            for dependent in self.graph.neighbors_directed(index, Direction::Outgoing) {
+                if visited.insert(dependent) {
+                    downstream_count += 1;
+                    if downstream_count >= 3 {
+                        return true;
+                    }
+                    queue.push_back(dependent);
+                }
+            }
+        }
+        false
     }
 }
 

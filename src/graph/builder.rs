@@ -112,6 +112,13 @@ impl DependencyGraph {
         super::risk::score_resource(resource, downstream_count)
     }
 
+    /// Returns the score and explainable factors for a resource's change.
+    pub(crate) fn risk_assessment(&self, address: &str) -> Option<super::RiskAssessment> {
+        let resource = self.resource(address)?;
+        let downstream_count = self.blast_radius(address).len().saturating_sub(1);
+        Some(super::risk::assess_resource(resource, downstream_count))
+    }
+
     /// Simulates replacements for tainted roots and all transitively dependent resources.
     pub fn simulate_taints(&self, tainted: &HashSet<String>) -> SimulationResult {
         let root_taints: HashSet<_> = tainted

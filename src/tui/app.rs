@@ -11,7 +11,7 @@ use std::{collections::HashSet, fs, time::Instant};
 
 use color_eyre::Result;
 
-use crate::tui::components::impact_report;
+use crate::tui::components::{impact_report, RiskReportEntry};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FocusPane {
@@ -333,16 +333,45 @@ impl App {
             return Ok(());
         };
         let simulation = (!self.simulated_taints.is_empty()).then(|| self.simulation_result());
+        let high_risk_resources = self.high_risk_report_entries();
         let report = impact_report(
             &resource,
             &self.upstream_entries,
             &self.downstream_entries,
             simulation.as_ref(),
+            &high_risk_resources,
         );
         let path = "tfscope-impact.md";
         fs::write(path, report)?;
         self.export_status = Some((format!("Exported blast radius to {path}"), Instant::now()));
         Ok(())
+    }
+
+    fn high_risk_report_entries(&self) -> Vec<RiskReportEntry> {
+        let mut entries = self
+            .graph
+            .resources()
+            .filter_map(|resource| {
+                if !self.is_high_risk(&resource.address) {
+                    return None;
+                }
+                let assessment = self.graph.risk_assessment(&resource.address)?;
+                Some(RiskReportEntry {
+                    address: resource.address.clone(),
+                    action: resource.action.clone(),
+                    score: assessment.score,
+                    reasons: assessment.reasons,
+                    downstream_count: assessment.downstream_count,
+                })
+            })
+            .collect::<Vec<_>>();
+        entries.sort_by(|left, right| {
+            right
+                .score
+                .cmp(&left.score)
+                .then_with(|| left.address.cmp(&right.address))
+        });
+        entries
     }
 
     fn action_filter_label(&self) -> Option<String> {
@@ -951,6 +980,52 @@ mod tests {
             app.visible_addresses,
             ["aws_instance.normal", "aws_kms_key.root"]
         );
+    }
+
+    #[test]
+    fn high_risk_report_entries_include_every_high_risk_resource() {
+        let graph = DependencyGraph::new(vec![
+            resource_with_type(
+                "aws_iam_policy.shared",
+                "aws_iam_policy",
+                Action::Update,
+                &[],
+            ),
+            resource_with_type(
+                "aws_db_instance.orders",
+                "aws_db_instance",
+                Action::Replace,
+                &[],
+            ),
+            resource_with_action("aws_instance.worker", Action::Update),
+            resource_with_dependencies(
+                "aws_instance.db_client_a",
+                Action::NoOp,
+                &["aws_db_instance.orders"],
+            ),
+            resource_with_dependencies(
+                "aws_instance.db_client_b",
+                Action::NoOp,
+                &["aws_db_instance.orders"],
+            ),
+        ]);
+        let app = App::new(graph, "test.json");
+
+        let entries = app.high_risk_report_entries();
+
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].address, "aws_db_instance.orders");
+        assert_eq!(entries[0].score, 5);
+        assert_eq!(entries[0].downstream_count, 2);
+        assert!(entries[0]
+            .reasons
+            .contains(&"critical resource type".to_owned()));
+        assert!(entries[0]
+            .reasons
+            .contains(&"replacement action".to_owned()));
+        assert_eq!(entries[1].address, "aws_iam_policy.shared");
+        assert!(entries[1].reasons.contains(&"IAM policy change".to_owned()));
+        assert_eq!(entries[1].downstream_count, 0);
     }
 
     #[test]

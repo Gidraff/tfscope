@@ -85,7 +85,7 @@ tfscope terraform.tfstate
 | `d` / `D` | Toggle simulated taint on selected resource / clear all simulated taints |
 | `m` | Toggle module-grouped tree view |
 | `c` / `C` | Collapse all modules / expand all modules |
-| `e` | Export selected blast radius to `tfscope-impact.md` |
+| `e` | Export selected blast radius and plan-wide risk summary to `tfscope-impact.md` |
 | `q` | Quit |
 
 Risk scores start at 1 for create/update and 2 for delete/replace. Critical stateful

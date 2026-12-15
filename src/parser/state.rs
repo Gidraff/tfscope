@@ -59,6 +59,7 @@ pub fn parse_state(root: &Value) -> Result<Vec<ResourceNode>> {
                 before_sensitive: Value::Null,
                 after_sensitive: Value::Null,
                 depends_on: inst.dependencies,
+                drifted: false,
             });
         }
     }

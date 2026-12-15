@@ -228,6 +228,7 @@ mod tests {
                 .iter()
                 .map(|dependency| (*dependency).to_owned())
                 .collect(),
+            drifted: false,
         }
     }
 

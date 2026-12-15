@@ -177,6 +177,7 @@ mod tests {
             before_sensitive: json!({"password": true}),
             after_sensitive: json!({"password": true}),
             depends_on: Vec::new(),
+            drifted: false,
         };
         let upstream = vec![BlastEntry {
             address: "aws_subnet.private".to_owned(),
@@ -226,6 +227,7 @@ mod tests {
             before_sensitive: json!({}),
             after_sensitive: json!({}),
             depends_on: Vec::new(),
+            drifted: false,
         };
         let simulation = SimulationResult {
             root_taints: std::collections::HashSet::from(["root".to_owned()]),
@@ -254,6 +256,7 @@ mod tests {
             before_sensitive: json!({}),
             after_sensitive: json!({}),
             depends_on: Vec::new(),
+            drifted: false,
         };
         let high_risk = vec![
             RiskReportEntry {

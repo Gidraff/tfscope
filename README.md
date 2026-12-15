@@ -79,6 +79,7 @@ tfscope terraform.tfstate
 | `Ctrl+d` / `Ctrl+u` | Scroll Diff / Attribute pane |
 | `/` | Fuzzy search resources by address or type |
 | `1` / `2` / `3` / `4` | Filter by action (`+` Create, `~` Update, `-` Delete, `-/+` Replace) |
+| `5` | Filter to drifted resources in refresh-only plans |
 | `r` | Toggle sorting by risk score (highest risk first) |
 | `0` / `Esc` | Reset active filters and risk sorting / exit search |
 | `s` | Toggle sensitive value redaction (`[MASKED]` / `[REVEALED]`) |

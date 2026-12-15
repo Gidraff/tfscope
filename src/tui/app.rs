@@ -57,6 +57,7 @@ pub struct App {
     pub search_query: String,
     pub search_active: bool,
     pub action_filters: [bool; 4],
+    pub drift_filter: bool,
     pub simulated_taints: HashSet<String>,
     pub group_by_module: bool,
     pub collapsed_modules: HashSet<String>,
@@ -126,6 +127,7 @@ impl App {
             search_query: String::new(),
             search_active: false,
             action_filters: [false; 4],
+            drift_filter: false,
             simulated_taints: HashSet::new(),
             group_by_module: false,
             collapsed_modules: HashSet::new(),
@@ -295,6 +297,7 @@ impl App {
 
     pub fn reset_action_filters(&mut self) {
         self.action_filters = [false; 4];
+        self.drift_filter = false;
         self.refresh_visible_addresses();
     }
 
@@ -310,6 +313,11 @@ impl App {
         self.refresh_visible_addresses();
     }
 
+    pub fn toggle_drift_filter(&mut self) {
+        self.drift_filter = !self.drift_filter;
+        self.refresh_visible_addresses();
+    }
+
     pub fn risk_sort_enabled(&self) -> bool {
         self.sort_by_risk
     }
@@ -321,7 +329,7 @@ impl App {
     }
 
     pub fn has_action_filters(&self) -> bool {
-        self.action_filters.iter().any(|&active| active)
+        self.action_filters.iter().any(|&active| active) || self.drift_filter
     }
 
     pub fn export_impact_report(&mut self) -> Result<()> {
@@ -383,7 +391,16 @@ impl App {
         ];
         let active = labels
             .into_iter()
-            .filter_map(|(active, symbol)| active.then_some(symbol))
+            .filter(|(active, _)| *active)
+            .map(|(_, symbol)| symbol.to_owned())
+            .chain(self.drift_filter.then(|| {
+                let count = self
+                    .graph
+                    .resources()
+                    .filter(|resource| resource.drifted)
+                    .count();
+                format!("5: drift ({count})")
+            }))
             .collect::<Vec<_>>();
         (!active.is_empty()).then(|| active.join(","))
     }
@@ -407,6 +424,9 @@ impl App {
                 continue;
             };
             if !Self::matches_action_filters(&resource.action, &self.action_filters) {
+                continue;
+            }
+            if self.drift_filter && !resource.drifted {
                 continue;
             }
 
@@ -481,8 +501,9 @@ impl App {
                 );
             }
 
-            let expand_matches =
-                !self.search_query.is_empty() || self.action_filters.iter().any(|active| *active);
+            let expand_matches = !self.search_query.is_empty()
+                || self.action_filters.iter().any(|active| *active)
+                || self.drift_filter;
             self.visible_rows.clear();
             for (module, addresses) in groups {
                 let collapsed = self.collapsed_modules.contains(&module) && !expand_matches;
@@ -723,7 +744,7 @@ impl App {
             return format!("Search: /{} • Enter: apply • Esc: clear", self.search_query);
         }
         format!(
-            "j/k: nav • Tab/h/l: pane • Enter: jump/toggle • J/K: diff • /: filter • 1-4: actions • r: sort risk [{}] • m: modules • Space: toggle • c/C: collapse/expand • d: sim taint • D: clear • s: secrets [{}] • e: export • q: quit",
+            "j/k: nav • Tab/h/l: pane • Enter: jump/toggle • J/K: diff • /: filter • 1-4: actions • 5: drift • r: sort risk [{}] • m: modules • Space: toggle • c/C: collapse/expand • d: sim taint • D: clear • s: secrets [{}] • e: export • q: quit",
             if self.sort_by_risk { "ON" } else { "OFF" },
             if self.show_secrets { "REVEALED" } else { "MASKED" }
         )
@@ -830,6 +851,18 @@ mod tests {
         resource_with_dependencies(address, action, &[])
     }
 
+    fn resource_with_drift(address: &str) -> ResourceNode {
+        let mut resource = resource(address);
+        resource.drifted = true;
+        resource
+    }
+
+    fn resource_with_drift_action(address: &str, action: Action) -> ResourceNode {
+        let mut resource = resource_with_action(address, action);
+        resource.drifted = true;
+        resource
+    }
+
     fn resource_with_dependencies(
         address: &str,
         action: Action,
@@ -858,6 +891,7 @@ mod tests {
                 .iter()
                 .map(|address| (*address).to_owned())
                 .collect(),
+            drifted: false,
         }
     }
 
@@ -933,6 +967,56 @@ mod tests {
             app.visible_addresses,
             ["aws_instance.normal", "aws_kms_key.root"]
         );
+    }
+
+    #[test]
+    fn drift_filter_shows_only_drifted_resources_and_toggles_off() {
+        let graph = DependencyGraph::new(vec![
+            resource_with_drift("aws_instance.drifted"),
+            resource_with_action("aws_instance.changed", Action::Update),
+            resource("aws_instance.unchanged"),
+        ]);
+        let mut app = App::new(graph, "refresh-only.json");
+
+        app.toggle_drift_filter();
+
+        assert_eq!(app.visible_addresses, ["aws_instance.drifted"]);
+        assert!(app.resources_title().contains("[filter: 5: drift (1)]"));
+
+        app.toggle_drift_filter();
+
+        assert_eq!(
+            app.visible_addresses,
+            [
+                "aws_instance.drifted",
+                "aws_instance.changed",
+                "aws_instance.unchanged",
+            ]
+        );
+        assert!(!app.resources_title().contains("[filter:"));
+    }
+
+    #[test]
+    fn drift_filter_combines_with_action_filter_and_resets_with_all_filters() {
+        let graph = DependencyGraph::new(vec![
+            resource_with_drift_action("aws_instance.drifted_update", Action::Update),
+            resource_with_drift("aws_instance.drifted_noop"),
+            resource_with_action("aws_instance.ordinary_update", Action::Update),
+        ]);
+        let mut app = App::new(graph, "refresh-only.json");
+
+        app.toggle_drift_filter();
+        assert_eq!(
+            app.visible_addresses,
+            ["aws_instance.drifted_update", "aws_instance.drifted_noop"]
+        );
+
+        app.toggle_action_filter(1);
+        assert_eq!(app.visible_addresses, ["aws_instance.drifted_update"]);
+
+        app.reset_all_filters();
+        assert_eq!(app.visible_addresses.len(), 3);
+        assert!(!app.has_action_filters());
     }
 
     #[test]

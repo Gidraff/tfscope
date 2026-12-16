@@ -289,6 +289,7 @@ mod tests {
             before_sensitive: Value::Null,
             after_sensitive: Value::Null,
             depends_on: Vec::new(),
+            drifted: false,
         }]);
         let mut app = App::new(graph, "plan.json");
         let mut terminal = Terminal::new(TestBackend::new(160, 30)).unwrap();

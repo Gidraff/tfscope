@@ -2,12 +2,14 @@ use super::{Action, ResourceNode};
 use color_eyre::Result;
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Deserialize)]
 struct RawPlan {
     #[serde(default)]
     resource_changes: Vec<RawResourceChange>,
+    #[serde(default)]
+    resource_drift: Vec<RawResourceChange>,
     configuration: Option<RawConfiguration>,
 }
 
@@ -61,6 +63,11 @@ struct RawConfigResource {
 
 pub fn parse_plan(root: &Value) -> Result<Vec<ResourceNode>> {
     let raw: RawPlan = serde_json::from_value(root.clone())?;
+    let drift_addresses = raw
+        .resource_drift
+        .iter()
+        .map(|resource| resource.address.clone())
+        .collect::<HashSet<_>>();
 
     // Extract depends_on mappings recursively from configuration modules
     let mut deps_map: HashMap<String, Vec<String>> = HashMap::new();
@@ -70,31 +77,54 @@ pub fn parse_plan(root: &Value) -> Result<Vec<ResourceNode>> {
         }
     }
 
-    let nodes = raw
+    let mut parsed_addresses = HashSet::new();
+    let mut nodes = raw
         .resource_changes
         .into_iter()
-        .map(|rc| {
-            let action = map_actions(&rc.change.actions);
-            // Strip index suffix like "[0]" when looking up module-level config dependencies
-            let base_addr = rc.address.split('[').next().unwrap_or(&rc.address);
-            let depends_on = deps_map.get(base_addr).cloned().unwrap_or_default();
-
-            ResourceNode {
-                address: rc.address,
-                resource_type: rc.resource_type,
-                name: rc.name,
-                provider: rc.provider_name,
-                action,
-                before: rc.change.before,
-                after: rc.change.after,
-                before_sensitive: rc.change.before_sensitive,
-                after_sensitive: rc.change.after_sensitive,
-                depends_on,
-            }
+        .map(|resource| {
+            parsed_addresses.insert(resource.address.clone());
+            let drifted = drift_addresses.contains(&resource.address);
+            into_resource_node(resource, &deps_map, drifted)
         })
-        .collect();
+        .collect::<Vec<_>>();
+
+    nodes.extend(
+        raw.resource_drift
+            .into_iter()
+            .filter(|resource| parsed_addresses.insert(resource.address.clone()))
+            .map(|resource| into_resource_node(resource, &deps_map, true)),
+    );
 
     Ok(nodes)
+}
+
+fn into_resource_node(
+    resource: RawResourceChange,
+    deps_map: &HashMap<String, Vec<String>>,
+    drifted: bool,
+) -> ResourceNode {
+    let action = map_actions(&resource.change.actions);
+    // Strip index suffix like "[0]" when looking up module-level config dependencies
+    let base_addr = resource
+        .address
+        .split('[')
+        .next()
+        .unwrap_or(&resource.address);
+    let depends_on = deps_map.get(base_addr).cloned().unwrap_or_default();
+
+    ResourceNode {
+        address: resource.address,
+        resource_type: resource.resource_type,
+        name: resource.name,
+        provider: resource.provider_name,
+        action,
+        before: resource.change.before,
+        after: resource.change.after,
+        before_sensitive: resource.change.before_sensitive,
+        after_sensitive: resource.change.after_sensitive,
+        depends_on,
+        drifted,
+    }
 }
 
 fn collect_deps(module: &RawModule, prefix: &str, out: &mut HashMap<String, Vec<String>>) {
@@ -143,5 +173,91 @@ fn map_actions(actions: &[String]) -> Action {
         ["delete", "create"] | ["create", "delete"] => Action::Replace,
         ["read"] => Action::Read,
         _ => Action::NoOp,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_plan;
+    use crate::parser::Action;
+    use serde_json::json;
+
+    #[test]
+    fn parses_drift_only_resource_changes() {
+        let plan = json!({
+            "resource_drift": [{
+                "address": "aws_instance.web",
+                "type": "aws_instance",
+                "name": "web",
+                "provider_name": "registry.terraform.io/hashicorp/aws",
+                "change": {
+                    "actions": ["update"],
+                    "before": {"instance_type": "t3.micro"},
+                    "after": {"instance_type": "t3.small"}
+                }
+            }]
+        });
+
+        let resources = parse_plan(&plan).unwrap();
+
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0].address, "aws_instance.web");
+        assert_eq!(resources[0].action, Action::Update);
+        assert!(resources[0].drifted);
+        assert_eq!(resources[0].before["instance_type"], "t3.micro");
+        assert_eq!(resources[0].after["instance_type"], "t3.small");
+    }
+
+    #[test]
+    fn merges_drift_metadata_into_matching_planned_resource() {
+        let plan = json!({
+            "resource_changes": [{
+                "address": "aws_instance.web",
+                "type": "aws_instance",
+                "name": "web",
+                "provider_name": "registry.terraform.io/hashicorp/aws",
+                "change": {
+                    "actions": ["no-op"],
+                    "before": {"instance_type": "t3.micro"},
+                    "after": {"instance_type": "t3.micro"}
+                }
+            }],
+            "resource_drift": [{
+                "address": "aws_instance.web",
+                "type": "aws_instance",
+                "name": "web",
+                "provider_name": "registry.terraform.io/hashicorp/aws",
+                "change": {
+                    "actions": ["update"],
+                    "before": {"instance_type": "t3.micro"},
+                    "after": {"instance_type": "t3.small"}
+                }
+            }]
+        });
+
+        let resources = parse_plan(&plan).unwrap();
+
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0].action, Action::NoOp);
+        assert!(resources[0].drifted);
+        assert_eq!(resources[0].after["instance_type"], "t3.micro");
+    }
+
+    #[test]
+    fn ordinary_plan_resources_are_not_drifted() {
+        let plan = json!({
+            "resource_changes": [{
+                "address": "aws_instance.web",
+                "type": "aws_instance",
+                "name": "web",
+                "provider_name": "registry.terraform.io/hashicorp/aws",
+                "change": {"actions": ["update"]}
+            }]
+        });
+
+        let resources = parse_plan(&plan).unwrap();
+
+        assert_eq!(resources.len(), 1);
+        assert!(!resources[0].drifted);
     }
 }

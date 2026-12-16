@@ -113,6 +113,7 @@ mod tests {
             before_sensitive,
             after_sensitive,
             depends_on: Vec::new(),
+            drifted: false,
         }
     }
 

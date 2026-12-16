@@ -39,6 +39,7 @@ pub struct ResourceNode {
     pub before_sensitive: Value,
     pub after_sensitive: Value,
     pub depends_on: Vec<String>,
+    pub drifted: bool,
 }
 
 /// Auto-detects whether the JSON input is a `terraform show -json` plan or a `.tfstate` file.
@@ -61,7 +62,10 @@ pub fn parse_terraform_json(raw: &str) -> Result<Vec<ResourceNode>> {
         ));
     }
 
-    if root.get("resource_changes").is_some() || root.get("planned_values").is_some() {
+    if root.get("resource_changes").is_some()
+        || root.get("resource_drift").is_some()
+        || root.get("planned_values").is_some()
+    {
         plan::parse_plan(&root)
     } else if root.get("resources").is_some() {
         state::parse_state(&root)
@@ -94,5 +98,23 @@ mod tests {
 
         assert!(error.to_string().contains("backend pointer file"));
         assert!(error.to_string().contains("terraform state pull | tfscope"));
+    }
+
+    #[test]
+    fn resource_drift_only_plan_is_detected_and_parsed() {
+        let input = r#"{
+            "resource_drift": [{
+                "address": "aws_instance.web",
+                "type": "aws_instance",
+                "name": "web",
+                "provider_name": "registry.terraform.io/hashicorp/aws",
+                "change": {"actions": ["update"]}
+            }]
+        }"#;
+
+        let resources = parse_terraform_json(input).unwrap();
+
+        assert_eq!(resources.len(), 1);
+        assert!(resources[0].drifted);
     }
 }

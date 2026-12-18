@@ -140,8 +140,17 @@ fn run_app(
                     continue;
                 }
 
+                if app.help_visible() {
+                    match key.code {
+                        KeyCode::Esc | KeyCode::Char('?') => app.toggle_help(),
+                        _ => {}
+                    }
+                    continue;
+                }
+
                 match key.code {
                     KeyCode::Char('q') => return Ok(()),
+                    KeyCode::Char('?') => app.toggle_help(),
                     KeyCode::Esc
                         if app.has_action_filters()
                             || !app.search_query.is_empty()

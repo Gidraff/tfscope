@@ -52,6 +52,7 @@ pub struct App {
     pub show_secrets: bool,
     pub diff_scroll: u16,
     pub focused_pane: FocusPane,
+    help_visible: bool,
     pub upstream_entries: Vec<BlastEntry>,
     pub downstream_entries: Vec<BlastEntry>,
     pub search_query: String,
@@ -111,6 +112,7 @@ impl App {
             show_secrets: false,
             diff_scroll: 0,
             focused_pane: FocusPane::Resources,
+            help_visible: false,
             upstream_entries: Vec::new(),
             downstream_entries: Vec::new(),
             visible_addresses: addresses.clone(),
@@ -610,6 +612,14 @@ impl App {
         self.show_secrets = !self.show_secrets;
     }
 
+    pub fn toggle_help(&mut self) {
+        self.help_visible = !self.help_visible;
+    }
+
+    pub fn help_visible(&self) -> bool {
+        self.help_visible
+    }
+
     pub fn toggle_simulated_taint(&mut self) {
         let Some(address) = self
             .selected_resource()
@@ -744,7 +754,7 @@ impl App {
             return format!("Search: /{} • Enter: apply • Esc: clear", self.search_query);
         }
         format!(
-            "j/k: nav • Tab/h/l: pane • Enter: jump/toggle • J/K: diff • /: filter • 1-4: actions • 5: drift • r: sort risk [{}] • m: modules • Space: toggle • c/C: collapse/expand • d: sim taint • D: clear • s: secrets [{}] • e: export • q: quit",
+            "j/k: nav • Tab/h/l: pane • Enter: jump/toggle • J/K: diff • /: filter • 1-4: actions • 5: drift • r: sort risk [{}] • m: modules • Space: toggle • c/C: collapse/expand • d: sim taint • D: clear • s: secrets [{}] • e: export • ?: help • q: quit",
             if self.sort_by_risk { "ON" } else { "OFF" },
             if self.show_secrets { "REVEALED" } else { "MASKED" }
         )
@@ -1133,6 +1143,27 @@ mod tests {
         assert_eq!(app.diff_scroll, 7);
         app.select_next();
         assert_eq!(app.diff_scroll, 0);
+    }
+
+    #[test]
+    fn help_visibility_toggles_without_changing_selection_or_filters() {
+        let graph = DependencyGraph::new(vec![
+            resource_with_action("first", Action::Create),
+            resource("second"),
+        ]);
+        let mut app = App::new(graph, "test.json");
+        app.toggle_action_filter(0);
+
+        assert!(!app.help_visible());
+        app.toggle_help();
+
+        assert!(app.help_visible());
+        assert_eq!(app.selected_resource().unwrap().address, "first");
+        assert_eq!(app.visible_addresses, ["first"]);
+
+        app.toggle_help();
+        assert!(!app.help_visible());
+        assert_eq!(app.visible_addresses, ["first"]);
     }
 
     #[test]

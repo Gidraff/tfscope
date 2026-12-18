@@ -77,6 +77,7 @@ tfscope terraform.tfstate
 | `Enter` | Toggle selected module in module view, or jump to selected node in Blast Radius pane |
 | `Space` | Expand or collapse selected module in module view |
 | `Ctrl+d` / `Ctrl+u` | Scroll Diff / Attribute pane |
+| `?` | Open the keybinding help modal (`Esc` or `?` closes it) |
 | `/` | Fuzzy search resources by address or type |
 | `1` / `2` / `3` / `4` | Filter by action (`+` Create, `~` Update, `-` Delete, `-/+` Replace) |
 | `5` | Filter to drifted resources in refresh-only plans |

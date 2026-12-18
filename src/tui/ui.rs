@@ -6,7 +6,10 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders, List, ListItem, Paragraph, Wrap},
+    widgets::{
+        Block, BorderType, Borders, Clear, List, ListItem, Paragraph, Scrollbar,
+        ScrollbarOrientation, ScrollbarState, Wrap,
+    },
     Frame,
 };
 
@@ -42,6 +45,9 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
     draw_blast_radius(frame, app, panes[2]);
     frame.render_widget(HeaderBanner::new(app), areas[0]);
     frame.render_widget(Paragraph::new(app.footer_text()), areas[2]);
+    if app.help_visible() {
+        draw_help_modal(frame);
+    }
 }
 
 fn draw_resources(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
@@ -125,13 +131,133 @@ fn draw_diff(
             lines
         },
     );
+    let block = pane_block(title, focused);
+    let content_area = block.inner(area);
+    frame.render_widget(block, area);
+    let sections = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(2), Constraint::Min(0)])
+        .split(content_area);
+    let metadata = resource.map_or_else(
+        || vec![Line::from("Resource metadata"), Line::default()],
+        |resource| {
+            vec![
+                Line::from(Span::styled(
+                    format!("{} · {}", resource.resource_type, resource.name),
+                    theme::pane_title(focused),
+                )),
+                Line::from(Span::styled(
+                    resource.provider.clone(),
+                    Style::default().fg(theme::PANE_INACTIVE_BORDER),
+                )),
+            ]
+        },
+    );
+    frame.render_widget(Paragraph::new(metadata), sections[0]);
+
+    let viewport_height = usize::from(sections[1].height);
+    let visible_lines = wrapped_line_count(&lines, sections[1].width);
+    let has_scrollbar = visible_lines > viewport_height && sections[1].width > 0;
+    let scrollbar_width = u16::from(has_scrollbar);
+    let paragraph_area = Rect {
+        width: sections[1].width.saturating_sub(scrollbar_width),
+        ..sections[1]
+    };
+    let content_length = wrapped_line_count(&lines, paragraph_area.width);
+    let max_scroll = content_length.saturating_sub(viewport_height);
+    let scroll_position = usize::from(diff_scroll).min(max_scroll);
     frame.render_widget(
         Paragraph::new(lines)
-            .block(pane_block(title, focused))
             .wrap(Wrap { trim: false })
-            .scroll((diff_scroll, 0)),
+            .scroll((scroll_position as u16, 0)),
+        paragraph_area,
+    );
+    if has_scrollbar {
+        let mut scrollbar_state = ScrollbarState::new(content_length)
+            .position(scroll_position)
+            .viewport_content_length(viewport_height);
+        frame.render_stateful_widget(
+            Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                .begin_symbol(Some("↑"))
+                .end_symbol(Some("↓"))
+                .track_symbol(Some("│"))
+                .thumb_symbol("█")
+                .thumb_style(theme::pane_title(focused))
+                .track_style(theme::pane_border(false)),
+            sections[1],
+            &mut scrollbar_state,
+        );
+    }
+}
+
+fn wrapped_line_count(lines: &[Line<'_>], width: u16) -> usize {
+    let width = usize::from(width.max(1));
+    lines
+        .iter()
+        .map(|line| line.width().max(1).div_ceil(width))
+        .sum()
+}
+
+fn draw_help_modal(frame: &mut Frame<'_>) {
+    let area = centered_rect(68, 32, frame.area());
+    let help = vec![
+        Line::from(Span::styled("Navigation", theme::pane_title(true))),
+        Line::from("  j/k, ↑/↓      Move through resources or blast radius"),
+        Line::from("  Home/End      First or last resource"),
+        Line::from("  Tab, h/l      Switch panes"),
+        Line::from("  Enter         Toggle module or inspect blast-radius node"),
+        Line::from("  q             Quit"),
+        Line::from(""),
+        Line::from(Span::styled("Filters", theme::pane_title(true))),
+        Line::from("  /             Search resources"),
+        Line::from("  1-4           Filter by create, update, delete, replace"),
+        Line::from("  5             Show drifted resources"),
+        Line::from("  r             Sort by risk"),
+        Line::from("  0 / Esc       Reset filters (Esc exits when none are active)"),
+        Line::from(""),
+        Line::from(Span::styled("Simulation", theme::pane_title(true))),
+        Line::from("  d / D         Toggle selected taint / clear all taints"),
+        Line::from(""),
+        Line::from(Span::styled("Views", theme::pane_title(true))),
+        Line::from("  m             Toggle module grouping"),
+        Line::from("  Space, c/C    Toggle module / collapse or expand all"),
+        Line::from("  J/K           Scroll inspector"),
+        Line::from("  Ctrl+d/u      Scroll inspector by page"),
+        Line::from("  s             Toggle secret redaction"),
+        Line::from("  ?             Toggle this help"),
+        Line::from(""),
+        Line::from(Span::styled("Export", theme::pane_title(true))),
+        Line::from("  e             Export tfscope-impact.md"),
+        Line::from(""),
+        Line::from(Span::styled(
+            "Esc or ? closes this help",
+            theme::pane_border(false),
+        )),
+    ];
+    frame.render_widget(Clear, area);
+    frame.render_widget(
+        Paragraph::new(help).block(
+            Block::default()
+                .title(" Keybindings ")
+                .title_style(theme::pane_title(true))
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(theme::pane_border(true))
+                .style(Style::default().bg(Color::Rgb(15, 23, 42))),
+        ),
         area,
     );
+}
+
+fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
+    let width = width.min(area.width.saturating_sub(2));
+    let height = height.min(area.height.saturating_sub(2));
+    Rect {
+        x: area.x + area.width.saturating_sub(width) / 2,
+        y: area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    }
 }
 
 fn draw_blast_radius(frame: &mut Frame<'_>, app: &App, area: Rect) {
@@ -304,5 +430,61 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert_eq!(rendered.matches("[HIGH RISK]").count(), 2);
+    }
+
+    #[test]
+    fn help_overlay_lists_keybindings_by_category() {
+        let mut app = App::new(DependencyGraph::default(), "plan.json");
+        app.toggle_help();
+        let mut terminal = Terminal::new(TestBackend::new(120, 36)).unwrap();
+
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        for expected in [
+            "Navigation",
+            "Filters",
+            "Simulation",
+            "Views",
+            "Export",
+            "j/k",
+            "Esc or ?",
+        ] {
+            assert!(rendered.contains(expected), "missing {expected}");
+        }
+    }
+
+    #[test]
+    fn inspector_metadata_stays_pinned_and_scrollbar_appears_for_long_state() {
+        let resources = crate::parser::parse_terraform_json(include_str!(
+            "../../tests/fixtures/complex_state.json"
+        ))
+        .unwrap();
+        let graph = DependencyGraph::new(resources);
+        let mut app = App::new(graph, "complex_state.json");
+        app.select_next();
+        app.select_next();
+        app.diff_scroll = 8;
+        let mut terminal = Terminal::new(TestBackend::new(120, 32)).unwrap();
+
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(rendered.contains("aws_db_instance · orders"));
+        assert!(rendered.contains("registry.terraform.io/hashicorp/aws"));
+        assert!(rendered.contains("█"));
+        assert!(!rendered.contains("fixture-only-not-a-real-password"));
     }
 }

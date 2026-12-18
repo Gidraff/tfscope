@@ -167,6 +167,13 @@ fn run_app(
                     KeyCode::Char('4') => app.toggle_action_filter(3),
                     KeyCode::Char('5') => app.toggle_drift_filter(),
                     KeyCode::Char('r') => app.toggle_risk_sort(),
+                    KeyCode::Char('g') => app.toggle_topology_view(),
+                    KeyCode::Char('[') => {
+                        app.history_back();
+                    }
+                    KeyCode::Char(']') => {
+                        app.history_forward();
+                    }
                     KeyCode::Char('m') => app.toggle_module_grouping(),
                     KeyCode::Char('c') => app.collapse_all_modules(),
                     KeyCode::Char('C') => app.expand_all_modules(),
@@ -185,18 +192,36 @@ fn run_app(
                     {
                         app.toggle_selected_module()
                     }
+                    KeyCode::Enter
+                        if app.topology_view_enabled()
+                            && app.focused_pane == app::FocusPane::Topology =>
+                    {
+                        app.recenter_on_topology_selection()
+                    }
                     KeyCode::Enter if app.focused_pane == app::FocusPane::BlastRadius => {
                         app.jump_to_selected_blast()
+                    }
+                    KeyCode::Down | KeyCode::Char('j')
+                        if app.topology_view_enabled()
+                            && app.focused_pane == app::FocusPane::Topology =>
+                    {
+                        app.select_topology_next()
                     }
                     KeyCode::Down | KeyCode::Char('j') => match app.focused_pane {
                         app::FocusPane::Resources => app.select_next(),
                         app::FocusPane::BlastRadius => app.select_blast_next(),
-                        app::FocusPane::Diff => {}
+                        app::FocusPane::Diff | app::FocusPane::Topology => {}
                     },
+                    KeyCode::Up | KeyCode::Char('k')
+                        if app.topology_view_enabled()
+                            && app.focused_pane == app::FocusPane::Topology =>
+                    {
+                        app.select_topology_previous()
+                    }
                     KeyCode::Up | KeyCode::Char('k') => match app.focused_pane {
                         app::FocusPane::Resources => app.select_previous(),
                         app::FocusPane::BlastRadius => app.select_blast_previous(),
-                        app::FocusPane::Diff => {}
+                        app::FocusPane::Diff | app::FocusPane::Topology => {}
                     },
                     KeyCode::Home if app.focused_pane == app::FocusPane::Resources => {
                         app.select_first()

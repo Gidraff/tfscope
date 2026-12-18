@@ -13,17 +13,34 @@ use color_eyre::Result;
 
 use crate::tui::components::{impact_report, RiskReportEntry};
 
+const INSPECTION_HISTORY_LIMIT: usize = 50;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FocusPane {
     Resources,
     Diff,
     BlastRadius,
+    Topology,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlastEntry {
     pub address: String,
     pub depth: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TopologyDirection {
+    Upstream,
+    Center,
+    Downstream,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TopologyEntry {
+    pub address: String,
+    pub depth: usize,
+    pub direction: TopologyDirection,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,6 +70,10 @@ pub struct App {
     pub diff_scroll: u16,
     pub focused_pane: FocusPane,
     help_visible: bool,
+    topology_mode: bool,
+    pub topology_entries: Vec<TopologyEntry>,
+    topology_selected: usize,
+    pub topology_list_state: ListState,
     pub upstream_entries: Vec<BlastEntry>,
     pub downstream_entries: Vec<BlastEntry>,
     pub search_query: String,
@@ -76,6 +97,9 @@ pub struct App {
     selected: usize,
     blast_selected: usize,
     pub list_state: ListState,
+    inspection_history: Vec<String>,
+    history_position: usize,
+    history_recording_suspended: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -105,6 +129,7 @@ impl App {
             .collect::<Vec<_>>();
         let mut list_state = ListState::default();
         list_state.select((!addresses.is_empty()).then_some(0));
+        let inspection_history = addresses.first().cloned().into_iter().collect();
         let mut app = Self {
             graph,
             source_name: source_name.into(),
@@ -113,6 +138,10 @@ impl App {
             diff_scroll: 0,
             focused_pane: FocusPane::Resources,
             help_visible: false,
+            topology_mode: false,
+            topology_entries: Vec::new(),
+            topology_selected: 0,
+            topology_list_state: ListState::default(),
             upstream_entries: Vec::new(),
             downstream_entries: Vec::new(),
             visible_addresses: addresses.clone(),
@@ -142,6 +171,9 @@ impl App {
             selected: 0,
             blast_selected: 0,
             list_state,
+            inspection_history,
+            history_position: 0,
+            history_recording_suspended: false,
         };
         app.refresh_blast_entries();
         app
@@ -165,6 +197,11 @@ impl App {
             .collect();
         self.graph = graph;
         self.refresh_visible_addresses_from(selection);
+        self.inspection_history = self
+            .selected_resource()
+            .map(|resource| vec![resource.address.clone()])
+            .unwrap_or_default();
+        self.history_position = 0;
     }
 
     pub fn enable_watching(&mut self) {
@@ -620,6 +657,71 @@ impl App {
         self.help_visible
     }
 
+    pub fn toggle_topology_view(&mut self) {
+        self.topology_mode = !self.topology_mode;
+        self.focused_pane = if self.topology_mode {
+            FocusPane::Topology
+        } else {
+            FocusPane::Resources
+        };
+        self.select_topology_center();
+    }
+
+    pub fn topology_view_enabled(&self) -> bool {
+        self.topology_mode
+    }
+
+    pub fn topology_selected_address(&self) -> Option<&str> {
+        self.topology_entries
+            .get(self.topology_selected)
+            .map(|entry| entry.address.as_str())
+    }
+
+    pub fn select_topology_next(&mut self) {
+        if !self.topology_entries.is_empty() {
+            self.topology_selected =
+                (self.topology_selected + 1).min(self.topology_entries.len() - 1);
+            self.topology_list_state
+                .select(Some(self.topology_selected));
+        }
+    }
+
+    pub fn select_topology_previous(&mut self) {
+        self.topology_selected = self.topology_selected.saturating_sub(1);
+        self.topology_list_state
+            .select((!self.topology_entries.is_empty()).then_some(self.topology_selected));
+    }
+
+    pub fn recenter_on_topology_selection(&mut self) {
+        let Some(address) = self.topology_selected_address().map(str::to_owned) else {
+            return;
+        };
+        let is_current = self
+            .selected_resource()
+            .is_some_and(|resource| resource.address == address);
+        if !is_current {
+            self.select_resource_address(&address);
+        }
+    }
+
+    pub fn history_back(&mut self) -> bool {
+        if self.history_position == 0 {
+            return false;
+        }
+        let target = self.history_position - 1;
+        let address = self.inspection_history[target].clone();
+        self.navigate_history_to(target, &address)
+    }
+
+    pub fn history_forward(&mut self) -> bool {
+        if self.history_position + 1 >= self.inspection_history.len() {
+            return false;
+        }
+        let target = self.history_position + 1;
+        let address = self.inspection_history[target].clone();
+        self.navigate_history_to(target, &address)
+    }
+
     pub fn toggle_simulated_taint(&mut self) {
         let Some(address) = self
             .selected_resource()
@@ -649,18 +751,34 @@ impl App {
     }
 
     pub fn focus_next(&mut self) {
+        if self.topology_mode {
+            self.focused_pane = match self.focused_pane {
+                FocusPane::Resources => FocusPane::Topology,
+                _ => FocusPane::Resources,
+            };
+            return;
+        }
         self.focused_pane = match self.focused_pane {
             FocusPane::Resources => FocusPane::Diff,
             FocusPane::Diff => FocusPane::BlastRadius,
             FocusPane::BlastRadius => FocusPane::Resources,
+            FocusPane::Topology => FocusPane::Resources,
         };
     }
 
     pub fn focus_previous(&mut self) {
+        if self.topology_mode {
+            self.focused_pane = match self.focused_pane {
+                FocusPane::Resources => FocusPane::Topology,
+                _ => FocusPane::Resources,
+            };
+            return;
+        }
         self.focused_pane = match self.focused_pane {
             FocusPane::Resources => FocusPane::BlastRadius,
             FocusPane::Diff => FocusPane::Resources,
             FocusPane::BlastRadius => FocusPane::Diff,
+            FocusPane::Topology => FocusPane::Resources,
         };
     }
 
@@ -753,8 +871,11 @@ impl App {
         if self.search_active {
             return format!("Search: /{} • Enter: apply • Esc: clear", self.search_query);
         }
+        if self.topology_mode {
+            return "j/k: select connected node • Enter: re-center • Tab: pane • g: close topology • [ ]: history • ?: help • q: quit".to_owned();
+        }
         format!(
-            "j/k: nav • Tab/h/l: pane • Enter: jump/toggle • J/K: diff • /: filter • 1-4: actions • 5: drift • r: sort risk [{}] • m: modules • Space: toggle • c/C: collapse/expand • d: sim taint • D: clear • s: secrets [{}] • e: export • ?: help • q: quit",
+            "j/k: nav • Tab/h/l: pane • Enter: jump/toggle • J/K: diff • /: filter • 1-4: actions • 5: drift • r: sort risk [{}] • m: modules • Space: toggle • c/C: collapse/expand • d: sim taint • D: clear • s: secrets [{}] • e: export • g: topology • [ ]: history • ?: help • q: quit",
             if self.sort_by_risk { "ON" } else { "OFF" },
             if self.show_secrets { "REVEALED" } else { "MASKED" }
         )
@@ -765,6 +886,67 @@ impl App {
         self.refresh_blast_entries();
         self.list_state
             .select((!self.visible_rows.is_empty()).then_some(self.selected));
+        self.record_inspection();
+    }
+
+    fn select_resource_address(&mut self, address: &str) -> bool {
+        if !self
+            .visible_addresses
+            .iter()
+            .any(|candidate| candidate == address)
+        {
+            self.reset_all_filters();
+        }
+        if self.group_by_module {
+            self.collapsed_modules.remove(&module_group(address));
+            self.rebuild_visible_rows(Some(SelectionKey::Resource(address.to_owned())));
+        }
+        let Some(index) = self.resource_row_index(address) else {
+            return false;
+        };
+        self.selected = index;
+        self.sync_selection();
+        true
+    }
+
+    fn record_inspection(&mut self) {
+        if self.history_recording_suspended {
+            return;
+        }
+        let Some(address) = self
+            .selected_resource()
+            .map(|resource| resource.address.clone())
+        else {
+            return;
+        };
+        if self.inspection_history.get(self.history_position) == Some(&address) {
+            return;
+        }
+
+        self.inspection_history.truncate(self.history_position + 1);
+        self.inspection_history.push(address);
+        if self.inspection_history.len() > INSPECTION_HISTORY_LIMIT {
+            self.inspection_history.remove(0);
+        }
+        self.history_position = self.inspection_history.len().saturating_sub(1);
+    }
+
+    fn navigate_history_to(&mut self, position: usize, address: &str) -> bool {
+        self.history_position = position;
+        self.history_recording_suspended = true;
+        let selected = self.select_resource_address(address);
+        self.history_recording_suspended = false;
+        selected
+    }
+
+    fn select_topology_center(&mut self) {
+        self.topology_selected = self
+            .topology_entries
+            .iter()
+            .position(|entry| entry.direction == TopologyDirection::Center)
+            .unwrap_or(0);
+        self.topology_list_state
+            .select((!self.topology_entries.is_empty()).then_some(self.topology_selected));
     }
 
     fn matches_action_filters(action: &Action, filters: &[bool; 4]) -> bool {
@@ -788,6 +970,9 @@ impl App {
         else {
             self.upstream_entries.clear();
             self.downstream_entries.clear();
+            self.topology_entries.clear();
+            self.topology_selected = 0;
+            self.topology_list_state.select(None);
             return;
         };
         self.upstream_entries = self
@@ -808,6 +993,32 @@ impl App {
                 depth,
             })
             .collect();
+        self.topology_entries = self
+            .upstream_entries
+            .iter()
+            .rev()
+            .map(|entry| TopologyEntry {
+                address: entry.address.clone(),
+                depth: entry.depth,
+                direction: TopologyDirection::Upstream,
+            })
+            .chain(std::iter::once(TopologyEntry {
+                address: address.clone(),
+                depth: 0,
+                direction: TopologyDirection::Center,
+            }))
+            .chain(
+                self.downstream_entries
+                    .iter()
+                    .skip(1)
+                    .map(|entry| TopologyEntry {
+                        address: entry.address.clone(),
+                        depth: entry.depth,
+                        direction: TopologyDirection::Downstream,
+                    }),
+            )
+            .collect();
+        self.select_topology_center();
     }
 }
 
@@ -1143,6 +1354,111 @@ mod tests {
         assert_eq!(app.diff_scroll, 7);
         app.select_next();
         assert_eq!(app.diff_scroll, 0);
+    }
+
+    #[test]
+    fn topology_view_recenters_on_connected_nodes_and_tracks_back_forward_history() {
+        let graph = DependencyGraph::new(vec![
+            resource_with_dependencies("aws_vpc.root", Action::NoOp, &[]),
+            resource_with_dependencies("aws_subnet.middle", Action::NoOp, &["aws_vpc.root"]),
+            resource_with_dependencies("aws_instance.leaf", Action::NoOp, &["aws_subnet.middle"]),
+        ]);
+        let mut app = App::new(graph, "plan.json");
+
+        app.toggle_topology_view();
+
+        assert!(app.topology_view_enabled());
+        assert_eq!(app.focused_pane, FocusPane::Topology);
+        assert_eq!(
+            app.topology_entries
+                .iter()
+                .map(|entry| entry.address.as_str())
+                .collect::<Vec<_>>(),
+            ["aws_vpc.root", "aws_subnet.middle", "aws_instance.leaf"]
+        );
+        assert_eq!(app.topology_selected_address(), Some("aws_vpc.root"));
+
+        app.select_topology_next();
+        assert_eq!(app.topology_selected_address(), Some("aws_subnet.middle"));
+        app.recenter_on_topology_selection();
+        assert_eq!(
+            app.selected_resource().unwrap().address,
+            "aws_subnet.middle"
+        );
+        assert!(app.history_back());
+        assert_eq!(app.selected_resource().unwrap().address, "aws_vpc.root");
+        assert!(app.history_forward());
+        assert_eq!(
+            app.selected_resource().unwrap().address,
+            "aws_subnet.middle"
+        );
+
+        app.toggle_topology_view();
+        assert!(!app.topology_view_enabled());
+        assert_eq!(app.focused_pane, FocusPane::Resources);
+    }
+
+    #[test]
+    fn topology_navigation_and_history_are_safe_for_empty_graphs() {
+        let mut app = App::new(DependencyGraph::default(), "empty");
+
+        app.toggle_topology_view();
+        app.select_topology_next();
+        app.select_topology_previous();
+        app.recenter_on_topology_selection();
+
+        assert!(!app.history_back());
+        assert!(!app.history_forward());
+        assert!(app.topology_selected_address().is_none());
+    }
+
+    #[test]
+    fn inspection_history_is_bounded_and_new_navigation_discards_forward_entries() {
+        let resources = (0..60)
+            .map(|index| resource(&format!("aws_instance.node_{index:02}")))
+            .collect();
+        let mut app = App::new(DependencyGraph::new(resources), "plan.json");
+
+        for _ in 1..60 {
+            app.select_next();
+        }
+        assert_eq!(app.inspection_history.len(), 50);
+
+        assert!(app.history_back());
+        app.select_next();
+        assert!(!app.history_forward());
+        assert_eq!(
+            app.selected_resource().unwrap().address,
+            "aws_instance.node_59"
+        );
+    }
+
+    #[test]
+    fn history_navigation_restores_filtered_resources_without_losing_forward_entries() {
+        let graph = DependencyGraph::new(vec![
+            resource("aws_instance.alpha"),
+            resource("aws_instance.beta"),
+            resource("aws_instance.gamma"),
+        ]);
+        let mut app = App::new(graph, "plan.json");
+        app.select_next();
+        app.select_next();
+        app.begin_search();
+        for character in "gamma".chars() {
+            app.append_search_char(character);
+        }
+        app.finish_search();
+
+        assert!(app.history_back());
+        assert_eq!(
+            app.selected_resource().unwrap().address,
+            "aws_instance.beta"
+        );
+        assert!(app.history_forward());
+        assert_eq!(
+            app.selected_resource().unwrap().address,
+            "aws_instance.gamma"
+        );
     }
 
     #[test]

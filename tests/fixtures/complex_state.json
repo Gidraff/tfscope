@@ -1,0 +1,185 @@
+{
+  "version": 4,
+  "terraform_version": "1.9.8",
+  "serial": 42,
+  "lineage": "complex-state-scroll-fixture",
+  "resources": [
+    {
+      "mode": "managed",
+      "type": "aws_vpc",
+      "name": "production",
+      "provider": "provider[\"registry.terraform.io/hashicorp/aws\"]",
+      "instances": [
+        {
+          "attributes": {
+            "id": "vpc-0123456789abcdef0",
+            "cidr_block": "10.40.0.0/16",
+            "enable_dns_support": true,
+            "enable_dns_hostnames": true,
+            "instance_tenancy": "default",
+            "tags": {
+              "Environment": "production",
+              "ManagedBy": "terraform",
+              "Name": "production-network",
+              "Owner": "platform"
+            },
+            "default_network_acl_id": "acl-0123456789abcdef0",
+            "default_route_table_id": "rtb-0123456789abcdef0",
+            "default_security_group_id": "sg-0123456789abcdef0",
+            "main_route_table_id": "rtb-0123456789abcdef0",
+            "owner_id": "123456789012"
+          },
+          "dependencies": []
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "aws_route_table",
+      "name": "private",
+      "provider": "provider[\"registry.terraform.io/hashicorp/aws\"]",
+      "instances": [
+        {
+          "attributes": {
+            "id": "rtb-0fedcba9876543210",
+            "vpc_id": "vpc-0123456789abcdef0",
+            "route": [
+              {
+                "cidr_block": "10.40.0.0/16",
+                "gateway_id": "local",
+                "state": "active",
+                "origin": "CreateRouteTable"
+              },
+              {
+                "cidr_block": "0.0.0.0/0",
+                "nat_gateway_id": "nat-01a2b3c4d5e6f7001",
+                "state": "active",
+                "origin": "CreateRoute"
+              },
+              {
+                "cidr_block": "10.50.0.0/16",
+                "vpc_peering_connection_id": "pcx-01a2b3c4d5e6f7002",
+                "state": "active",
+                "origin": "CreateRoute"
+              }
+            ],
+            "propagating_vgws": [],
+            "tags": {
+              "Environment": "production",
+              "Tier": "private",
+              "Name": "production-private-routes"
+            }
+          },
+          "dependencies": ["aws_vpc.production"]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "aws_db_instance",
+      "name": "orders",
+      "provider": "provider[\"registry.terraform.io/hashicorp/aws\"]",
+      "instances": [
+        {
+          "attributes": {
+            "id": "db-ORDERS123456789",
+            "identifier": "production-orders",
+            "engine": "postgres",
+            "engine_version": "16.3",
+            "instance_class": "db.r6g.large",
+            "allocated_storage": 256,
+            "max_allocated_storage": 1024,
+            "storage_encrypted": true,
+            "kms_key_id": "arn:aws:kms:us-east-1:123456789012:key/example",
+            "multi_az": true,
+            "backup_retention_period": 14,
+            "backup_window": "03:00-03:30",
+            "maintenance_window": "sun:04:00-sun:04:30",
+            "monitoring_interval": 60,
+            "performance_insights_enabled": true,
+            "performance_insights_retention_period": 7,
+            "publicly_accessible": false,
+            "username": "app_service",
+            "password": "fixture-only-not-a-real-password",
+            "endpoint": "production-orders.example.us-east-1.rds.amazonaws.com:5432",
+            "parameter_group_name": "production-postgres16",
+            "vpc_security_group_ids": [
+              "sg-0abc123def4567890",
+              "sg-0123abcdef4567890"
+            ],
+            "tags": {
+              "Environment": "production",
+              "Application": "orders",
+              "Backup": "daily",
+              "Owner": "data-platform",
+              "CostCenter": "engineering"
+            }
+          },
+          "dependencies": [
+            "aws_subnet.database_a",
+            "aws_subnet.database_b",
+            "aws_kms_key.database"
+          ]
+        }
+      ]
+    },
+    {
+      "mode": "managed",
+      "type": "aws_security_group",
+      "name": "application",
+      "provider": "provider[\"registry.terraform.io/hashicorp/aws\"]",
+      "instances": [
+        {
+          "attributes": {
+            "id": "sg-0abc123def4567890",
+            "name": "production-application",
+            "description": "Application ingress and egress",
+            "vpc_id": "vpc-0123456789abcdef0",
+            "ingress": [
+              {
+                "description": "HTTPS from load balancers",
+                "from_port": 443,
+                "to_port": 443,
+                "protocol": "tcp",
+                "cidr_blocks": ["10.40.16.0/20", "10.40.32.0/20"],
+                "ipv6_cidr_blocks": [],
+                "prefix_list_ids": [],
+                "security_groups": ["sg-0loadbalancer12345678"],
+                "self": false
+              },
+              {
+                "description": "Health checks",
+                "from_port": 8443,
+                "to_port": 8443,
+                "protocol": "tcp",
+                "cidr_blocks": ["10.40.0.0/16"],
+                "ipv6_cidr_blocks": [],
+                "prefix_list_ids": [],
+                "security_groups": [],
+                "self": false
+              }
+            ],
+            "egress": [
+              {
+                "description": "Application services",
+                "from_port": 0,
+                "to_port": 0,
+                "protocol": "-1",
+                "cidr_blocks": ["10.40.0.0/16", "10.50.0.0/16"],
+                "ipv6_cidr_blocks": [],
+                "prefix_list_ids": [],
+                "security_groups": [],
+                "self": false
+              }
+            ],
+            "tags": {
+              "Environment": "production",
+              "Name": "production-application-sg"
+            }
+          },
+          "dependencies": ["aws_vpc.production"]
+        }
+      ]
+    }
+  ]
+}

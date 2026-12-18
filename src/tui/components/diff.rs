@@ -43,8 +43,8 @@ pub fn diff_lines(resource: &ResourceNode, show_secrets: bool) -> Vec<Line<'stat
         .iter_all_changes()
         .map(|change| {
             let (prefix, style) = match change.tag() {
-                ChangeTag::Delete => ("- ", Style::default().fg(Color::Red)),
-                ChangeTag::Insert => ("+ ", Style::default().fg(Color::Green)),
+                ChangeTag::Delete => ("◀── ", Style::default().fg(Color::Red)),
+                ChangeTag::Insert => ("──▶ ", Style::default().fg(Color::Green)),
                 ChangeTag::Equal => ("  ", Style::default().fg(Color::DarkGray)),
             };
             Line::styled(format!("{prefix}{}", change.to_string().trim_end()), style)
@@ -131,8 +131,8 @@ mod tests {
             .map(|line| line.to_string())
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(rendered.contains("- "));
-        assert!(rendered.contains("+ "));
+        assert!(rendered.contains("◀── "));
+        assert!(rendered.contains("──▶ "));
         assert!(rendered.contains("[REDACTED]"));
         assert!(!rendered.contains("old-password"));
         assert!(!rendered.contains("new-password"));

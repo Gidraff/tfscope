@@ -82,6 +82,8 @@ tfscope terraform.tfstate
 | `1` / `2` / `3` / `4` | Filter by action (`+` Create, `~` Update, `-` Delete, `-/+` Replace) |
 | `5` | Filter to drifted resources in refresh-only plans |
 | `r` | Toggle sorting by risk score (highest risk first) |
+| `g` | Toggle local dependency topology view; use `j` / `k` and `Enter` to re-center |
+| `[` / `]` | Navigate backward / forward through inspection history |
 | `0` / `Esc` | Reset active filters and risk sorting / exit search |
 | `s` | Toggle sensitive value redaction (`[MASKED]` / `[REVEALED]`) |
 | `d` / `D` | Toggle simulated taint on selected resource / clear all simulated taints |

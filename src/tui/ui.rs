@@ -1,6 +1,8 @@
 use super::theme;
 use crate::parser::{Action, ResourceNode};
-use crate::tui::app::{App, BlastEntry, FocusPane, ResourceListRow};
+use crate::tui::app::{
+    App, BlastEntry, FocusPane, ResourceListRow, TopologyDirection, TopologyEntry,
+};
 use crate::tui::components::{diff_lines, HeaderBanner, HEADER_HEIGHT};
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
@@ -32,17 +34,30 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
         .split(areas[1]);
 
     draw_resources(frame, app, panes[0]);
-    draw_diff(
-        frame,
-        app.selected_resource(),
-        app.show_secrets,
-        app.diff_scroll,
-        app.selected_resource()
-            .is_some_and(|resource| app.is_high_risk(&resource.address)),
-        app.focused_pane == FocusPane::Diff,
-        panes[1],
-    );
-    draw_blast_radius(frame, app, panes[2]);
+    if app.topology_view_enabled() {
+        draw_topology(
+            frame,
+            app,
+            Rect {
+                x: panes[1].x,
+                y: panes[1].y,
+                width: panes[1].width.saturating_add(panes[2].width),
+                height: panes[1].height,
+            },
+        );
+    } else {
+        draw_diff(
+            frame,
+            app.selected_resource(),
+            app.show_secrets,
+            app.diff_scroll,
+            app.selected_resource()
+                .is_some_and(|resource| app.is_high_risk(&resource.address)),
+            app.focused_pane == FocusPane::Diff,
+            panes[1],
+        );
+        draw_blast_radius(frame, app, panes[2]);
+    }
     frame.render_widget(HeaderBanner::new(app), areas[0]);
     frame.render_widget(Paragraph::new(app.footer_text()), areas[2]);
     if app.help_visible() {
@@ -199,7 +214,7 @@ fn wrapped_line_count(lines: &[Line<'_>], width: u16) -> usize {
 }
 
 fn draw_help_modal(frame: &mut Frame<'_>) {
-    let area = centered_rect(68, 32, frame.area());
+    let area = centered_rect(68, 34, frame.area());
     let help = vec![
         Line::from(Span::styled("Navigation", theme::pane_title(true))),
         Line::from("  j/k, ↑/↓      Move through resources or blast radius"),
@@ -224,6 +239,8 @@ fn draw_help_modal(frame: &mut Frame<'_>) {
         Line::from("  J/K           Scroll inspector"),
         Line::from("  Ctrl+d/u      Scroll inspector by page"),
         Line::from("  s             Toggle secret redaction"),
+        Line::from("  g / j/k / Enter  Topology / select node / re-center"),
+        Line::from("  [ / ]         Navigate inspection history"),
         Line::from("  ?             Toggle this help"),
         Line::from(""),
         Line::from(Span::styled("Export", theme::pane_title(true))),
@@ -323,6 +340,62 @@ fn draw_blast_radius(frame: &mut Frame<'_>, app: &App, area: Rect) {
         sections[1],
         &mut downstream_state,
     );
+}
+
+fn draw_topology(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
+    let center = app
+        .selected_resource()
+        .map_or_else(|| "none".to_owned(), |resource| resource.address.clone());
+    let items = app
+        .topology_entries
+        .iter()
+        .map(|entry| topology_item(entry, app))
+        .collect::<Vec<_>>();
+    let items = if items.is_empty() {
+        vec![ListItem::new(
+            "Select a resource to view its local topology.",
+        )]
+    } else {
+        items
+    };
+    frame.render_stateful_widget(
+        List::new(items)
+            .block(pane_block(
+                format!(" Local Dependency Topology · {center} "),
+                app.focused_pane == FocusPane::Topology,
+            ))
+            .highlight_style(theme::resource_selection())
+            .highlight_symbol("▌  "),
+        area,
+        &mut app.topology_list_state,
+    );
+}
+
+fn topology_item(entry: &TopologyEntry, app: &App) -> ListItem<'static> {
+    let prefix = match entry.direction {
+        TopologyDirection::Upstream => {
+            format!("{}↑ ", "  ".repeat(entry.depth.saturating_sub(1)))
+        }
+        TopologyDirection::Center => "● ".to_owned(),
+        TopologyDirection::Downstream => {
+            format!("{}↓ ", "  ".repeat(entry.depth.saturating_sub(1)))
+        }
+    };
+    let action = app
+        .graph
+        .resource(&entry.address)
+        .map(|resource| {
+            Span::styled(
+                format!("{} ", resource.action.symbol()),
+                action_style(&resource.action),
+            )
+        })
+        .unwrap_or_else(|| Span::raw("  "));
+    ListItem::new(Line::from(vec![
+        Span::styled(prefix, theme::blast_prefix()),
+        action,
+        Span::raw(entry.address.clone()),
+    ]))
 }
 
 fn blast_item(
@@ -486,5 +559,54 @@ mod tests {
         assert!(rendered.contains("registry.terraform.io/hashicorp/aws"));
         assert!(rendered.contains("█"));
         assert!(!rendered.contains("fixture-only-not-a-real-password"));
+    }
+
+    #[test]
+    fn topology_view_renders_center_and_connected_resources() {
+        let graph = DependencyGraph::new(vec![
+            test_resource("aws_vpc.root", &[]),
+            test_resource("aws_subnet.middle", &["aws_vpc.root"]),
+            test_resource("aws_instance.leaf", &["aws_subnet.middle"]),
+        ]);
+        let mut app = App::new(graph, "plan.json");
+        app.toggle_topology_view();
+        app.select_topology_next();
+        app.recenter_on_topology_selection();
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(rendered.contains("Local Dependency Topology"));
+        assert!(rendered.contains("aws_vpc.root"));
+        assert!(rendered.contains("aws_subnet.middle"));
+        assert!(rendered.contains("aws_instance.leaf"));
+        assert!(rendered.contains("↑"));
+        assert!(rendered.contains("↓"));
+    }
+
+    fn test_resource(address: &str, depends_on: &[&str]) -> ResourceNode {
+        ResourceNode {
+            address: address.to_owned(),
+            resource_type: address.split('.').next().unwrap().to_owned(),
+            name: address.split('.').nth(1).unwrap().to_owned(),
+            provider: "test".to_owned(),
+            action: Action::NoOp,
+            before: Value::Null,
+            after: Value::Null,
+            before_sensitive: Value::Null,
+            after_sensitive: Value::Null,
+            depends_on: depends_on
+                .iter()
+                .map(|dependency| (*dependency).to_owned())
+                .collect(),
+            drifted: false,
+        }
     }
 }

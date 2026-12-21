@@ -1,7 +1,7 @@
 use super::theme;
 use crate::parser::{Action, ResourceNode};
 use crate::tui::app::{
-    App, BlastEntry, FocusPane, ResourceListRow, TopologyDirection, TopologyEntry,
+    App, BlastEntry, FocusPane, PaletteCommand, ResourceListRow, TopologyDirection, TopologyEntry,
 };
 use crate::tui::components::{diff_lines, HeaderBanner, HEADER_HEIGHT};
 use ratatui::{
@@ -62,6 +62,9 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
     frame.render_widget(Paragraph::new(app.footer_text()), areas[2]);
     if app.help_visible() {
         draw_help_modal(frame);
+    }
+    if app.command_palette_active() {
+        draw_command_palette(frame, app);
     }
 }
 
@@ -241,6 +244,7 @@ fn draw_help_modal(frame: &mut Frame<'_>) {
         Line::from("  s             Toggle secret redaction"),
         Line::from("  g / j/k / Enter  Topology / select node / re-center"),
         Line::from("  [ / ]         Navigate inspection history"),
+        Line::from("  : / Ctrl+p     Open the command palette"),
         Line::from("  ?             Toggle this help"),
         Line::from(""),
         Line::from(Span::styled("Export", theme::pane_title(true))),
@@ -264,6 +268,66 @@ fn draw_help_modal(frame: &mut Frame<'_>) {
         ),
         area,
     );
+}
+
+fn draw_command_palette(frame: &mut Frame<'_>, app: &App) {
+    let area = centered_rect(76, 17, frame.area());
+    let block = Block::default()
+        .title(" Command Palette · Enter run · Esc cancel ")
+        .title_style(theme::pane_title(true))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(theme::pane_border(true))
+        .style(Style::default().bg(Color::Rgb(15, 23, 42)));
+    let content_area = block.inner(area);
+    frame.render_widget(Clear, area);
+    frame.render_widget(block, area);
+    let sections = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Min(0),
+        ])
+        .split(content_area);
+    frame.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled(": ", theme::pane_title(true)),
+            Span::raw(app.palette_query()),
+        ])),
+        sections[0],
+    );
+    frame.render_widget(
+        Paragraph::new("Type to fuzzy-filter available commands"),
+        sections[1],
+    );
+
+    let items = app.palette_matches().map(palette_item).collect::<Vec<_>>();
+    let items = if items.is_empty() {
+        vec![ListItem::new("No matching commands")]
+    } else {
+        items
+    };
+    let mut list_state = ratatui::widgets::ListState::default();
+    list_state.select(app.palette_selected_index());
+    frame.render_stateful_widget(
+        List::new(items)
+            .highlight_style(theme::resource_selection())
+            .highlight_symbol("› "),
+        sections[2],
+        &mut list_state,
+    );
+}
+
+fn palette_item(command: PaletteCommand) -> ListItem<'static> {
+    ListItem::new(Line::from(vec![
+        Span::styled(command.name, theme::pane_title(true)),
+        Span::raw("  "),
+        Span::styled(
+            command.description,
+            Style::default().fg(theme::PANE_INACTIVE_BORDER),
+        ),
+    ]))
 }
 
 fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
@@ -589,6 +653,29 @@ mod tests {
         assert!(rendered.contains("aws_instance.leaf"));
         assert!(rendered.contains("↑"));
         assert!(rendered.contains("↓"));
+    }
+
+    #[test]
+    fn command_palette_overlay_shows_fuzzy_matches() {
+        let mut app = App::new(DependencyGraph::default(), "plan.json");
+        app.begin_palette();
+        for character in "sort risk".chars() {
+            app.append_palette_char(character);
+        }
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(rendered.contains("Command Palette"));
+        assert!(rendered.contains("Sort by risk"));
+        assert!(!rendered.contains("Clear simulated taints"));
     }
 
     fn test_resource(address: &str, depends_on: &[&str]) -> ResourceNode {

@@ -62,6 +62,84 @@ enum SelectionKey {
     Resource(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PaletteAction {
+    ExportImpact,
+    SortByRisk,
+    ClearTaints,
+    CollapseAll,
+    ExpandAll,
+    ToggleModuleGrouping,
+    ToggleTopology,
+    ResetFilters,
+    ToggleSecrets,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PaletteCommand {
+    pub name: &'static str,
+    pub description: &'static str,
+    search_terms: &'static str,
+    action: PaletteAction,
+}
+
+const PALETTE_COMMANDS: [PaletteCommand; 9] = [
+    PaletteCommand {
+        name: "Export impact report",
+        description: "Write tfscope-impact.md for the selected resource",
+        search_terms: "export report markdown impact e",
+        action: PaletteAction::ExportImpact,
+    },
+    PaletteCommand {
+        name: "Sort by risk",
+        description: "Show higher-risk resources first",
+        search_terms: "sort risk score r",
+        action: PaletteAction::SortByRisk,
+    },
+    PaletteCommand {
+        name: "Clear simulated taints",
+        description: "Remove all simulated taints",
+        search_terms: "clear taints simulation d",
+        action: PaletteAction::ClearTaints,
+    },
+    PaletteCommand {
+        name: "Collapse all modules",
+        description: "Collapse every module group",
+        search_terms: "collapse all modules c",
+        action: PaletteAction::CollapseAll,
+    },
+    PaletteCommand {
+        name: "Expand all modules",
+        description: "Expand every module group",
+        search_terms: "expand all modules c",
+        action: PaletteAction::ExpandAll,
+    },
+    PaletteCommand {
+        name: "Toggle module grouping",
+        description: "Group resources by Terraform module",
+        search_terms: "group modules tree m",
+        action: PaletteAction::ToggleModuleGrouping,
+    },
+    PaletteCommand {
+        name: "Toggle dependency topology",
+        description: "Show the local dependency graph",
+        search_terms: "topology graph dependencies g",
+        action: PaletteAction::ToggleTopology,
+    },
+    PaletteCommand {
+        name: "Reset filters",
+        description: "Clear filters and risk sorting",
+        search_terms: "reset filters clear sorting 0",
+        action: PaletteAction::ResetFilters,
+    },
+    PaletteCommand {
+        name: "Toggle secret visibility",
+        description: "Toggle sensitive-value redaction",
+        search_terms: "toggle secrets redaction sensitive s",
+        action: PaletteAction::ToggleSecrets,
+    },
+];
+
 pub struct App {
     pub graph: DependencyGraph,
     pub source_name: String,
@@ -70,6 +148,10 @@ pub struct App {
     pub diff_scroll: u16,
     pub focused_pane: FocusPane,
     help_visible: bool,
+    palette_active: bool,
+    palette_query: String,
+    palette_match_indices: Vec<usize>,
+    palette_selected: usize,
     topology_mode: bool,
     pub topology_entries: Vec<TopologyEntry>,
     topology_selected: usize,
@@ -138,6 +220,10 @@ impl App {
             diff_scroll: 0,
             focused_pane: FocusPane::Resources,
             help_visible: false,
+            palette_active: false,
+            palette_query: String::new(),
+            palette_match_indices: (0..PALETTE_COMMANDS.len()).collect(),
+            palette_selected: 0,
             topology_mode: false,
             topology_entries: Vec::new(),
             topology_selected: 0,
@@ -657,6 +743,82 @@ impl App {
         self.help_visible
     }
 
+    pub fn begin_palette(&mut self) {
+        self.palette_active = true;
+        self.palette_query.clear();
+        self.refresh_palette_matches();
+    }
+
+    pub fn command_palette_active(&self) -> bool {
+        self.palette_active
+    }
+
+    pub fn palette_query(&self) -> &str {
+        &self.palette_query
+    }
+
+    pub fn palette_matches(&self) -> impl Iterator<Item = PaletteCommand> + '_ {
+        self.palette_match_indices
+            .iter()
+            .map(|&index| PALETTE_COMMANDS[index])
+    }
+
+    pub fn palette_selected_index(&self) -> Option<usize> {
+        (!self.palette_match_indices.is_empty()).then_some(self.palette_selected)
+    }
+
+    pub fn append_palette_char(&mut self, character: char) {
+        self.palette_query.push(character);
+        self.refresh_palette_matches();
+    }
+
+    pub fn backspace_palette(&mut self) {
+        self.palette_query.pop();
+        self.refresh_palette_matches();
+    }
+
+    pub fn select_palette_next(&mut self) {
+        if !self.palette_match_indices.is_empty() {
+            self.palette_selected =
+                (self.palette_selected + 1).min(self.palette_match_indices.len() - 1);
+        }
+    }
+
+    pub fn select_palette_previous(&mut self) {
+        self.palette_selected = self.palette_selected.saturating_sub(1);
+    }
+
+    pub fn cancel_palette(&mut self) {
+        self.palette_active = false;
+        self.palette_query.clear();
+        self.refresh_palette_matches();
+    }
+
+    pub fn execute_palette_command(&mut self) -> Result<()> {
+        let command = self
+            .palette_selected_index()
+            .map(|selected| PALETTE_COMMANDS[self.palette_match_indices[selected]].action);
+        self.cancel_palette();
+
+        match command {
+            Some(PaletteAction::ExportImpact) => self.export_impact_report()?,
+            Some(PaletteAction::SortByRisk) => {
+                if !self.risk_sort_enabled() {
+                    self.toggle_risk_sort();
+                }
+            }
+            Some(PaletteAction::ClearTaints) => self.clear_simulated_taints(),
+            Some(PaletteAction::CollapseAll) => self.collapse_all_modules(),
+            Some(PaletteAction::ExpandAll) => self.expand_all_modules(),
+            Some(PaletteAction::ToggleModuleGrouping) => self.toggle_module_grouping(),
+            Some(PaletteAction::ToggleTopology) => self.toggle_topology_view(),
+            Some(PaletteAction::ResetFilters) => self.reset_all_filters(),
+            Some(PaletteAction::ToggleSecrets) => self.toggle_secrets(),
+            None => {}
+        }
+        Ok(())
+    }
+
     pub fn toggle_topology_view(&mut self) {
         self.topology_mode = !self.topology_mode;
         self.focused_pane = if self.topology_mode {
@@ -872,10 +1034,10 @@ impl App {
             return format!("Search: /{} • Enter: apply • Esc: clear", self.search_query);
         }
         if self.topology_mode {
-            return "j/k: select connected node • Enter: re-center • Tab: pane • g: close topology • [ ]: history • ?: help • q: quit".to_owned();
+            return "j/k: select connected node • Enter: re-center • Tab: pane • g: close topology • [ ]: history • : / Ctrl+p: palette • ?: help • q: quit".to_owned();
         }
         format!(
-            "j/k: nav • Tab/h/l: pane • Enter: jump/toggle • J/K: diff • /: filter • 1-4: actions • 5: drift • r: sort risk [{}] • m: modules • Space: toggle • c/C: collapse/expand • d: sim taint • D: clear • s: secrets [{}] • e: export • g: topology • [ ]: history • ?: help • q: quit",
+            "j/k: nav • Tab/h/l: pane • Enter: jump/toggle • J/K: diff • /: filter • 1-4: actions • 5: drift • r: sort risk [{}] • m: modules • Space: toggle • c/C: collapse/expand • d: sim taint • D: clear • s: secrets [{}] • e: export • g: topology • [ ]: history • : / Ctrl+p: palette • ?: help • q: quit",
             if self.sort_by_risk { "ON" } else { "OFF" },
             if self.show_secrets { "REVEALED" } else { "MASKED" }
         )
@@ -929,6 +1091,42 @@ impl App {
             self.inspection_history.remove(0);
         }
         self.history_position = self.inspection_history.len().saturating_sub(1);
+    }
+
+    fn refresh_palette_matches(&mut self) {
+        let pattern = (!self.palette_query.is_empty()).then(|| {
+            Pattern::parse(
+                &self.palette_query,
+                CaseMatching::Ignore,
+                Normalization::Smart,
+            )
+        });
+        let mut matches = Vec::new();
+
+        for (index, command) in PALETTE_COMMANDS.iter().enumerate() {
+            let score = if let Some(pattern) = &pattern {
+                let haystack = format!(
+                    "{} {} {}",
+                    command.name, command.search_terms, command.description
+                );
+                let haystack = Utf32Str::new(&haystack, &mut self.match_buffer);
+                let Some(score) = pattern.score(haystack, &mut self.matcher) else {
+                    continue;
+                };
+                score
+            } else {
+                0
+            };
+            matches.push((index, score));
+        }
+
+        matches.sort_by(|(left_index, left_score), (right_index, right_score)| {
+            right_score
+                .cmp(left_score)
+                .then_with(|| left_index.cmp(right_index))
+        });
+        self.palette_match_indices = matches.into_iter().map(|(index, _)| index).collect();
+        self.palette_selected = 0;
     }
 
     fn navigate_history_to(&mut self, position: usize, address: &str) -> bool {
@@ -1459,6 +1657,79 @@ mod tests {
             app.selected_resource().unwrap().address,
             "aws_instance.gamma"
         );
+    }
+
+    #[test]
+    fn command_palette_fuzzy_filters_and_executes_selected_action() {
+        let graph = DependencyGraph::new(vec![resource("aws_instance.web")]);
+        let mut app = App::new(graph, "plan.json");
+        app.simulated_taints.insert("aws_instance.web".to_owned());
+
+        app.begin_palette();
+        for character in "clear taints".chars() {
+            app.append_palette_char(character);
+        }
+
+        assert_eq!(
+            app.palette_matches().next().map(|command| command.name),
+            Some("Clear simulated taints")
+        );
+        app.execute_palette_command().unwrap();
+
+        assert!(app.simulated_taints.is_empty());
+        assert!(!app.command_palette_active());
+    }
+
+    #[test]
+    fn cancelling_command_palette_has_no_side_effects_and_empty_query_shows_all() {
+        let graph = DependencyGraph::new(vec![resource("module.app.aws_instance.web")]);
+        let mut app = App::new(graph, "plan.json");
+        app.begin_palette();
+
+        assert_eq!(app.palette_matches().count(), 9);
+        app.append_palette_char('c');
+        app.cancel_palette();
+
+        assert!(!app.command_palette_active());
+        assert!(app.palette_query().is_empty());
+        assert!(!app.group_by_module);
+        assert!(app.collapsed_modules.is_empty());
+    }
+
+    #[test]
+    fn command_palette_applies_sort_and_module_commands() {
+        let graph = DependencyGraph::new(vec![
+            resource_with_action("aws_instance.normal", Action::Update),
+            resource_with_type(
+                "module.app.aws_instance.web",
+                "aws_instance",
+                Action::Create,
+                &[],
+            ),
+        ]);
+        let mut app = App::new(graph, "plan.json");
+
+        app.begin_palette();
+        for character in "sort risk".chars() {
+            app.append_palette_char(character);
+        }
+        assert_eq!(
+            app.palette_matches().next().map(|command| command.name),
+            Some("Sort by risk")
+        );
+        app.execute_palette_command().unwrap();
+        assert!(app.risk_sort_enabled());
+
+        app.begin_palette();
+        for character in "collapse all".chars() {
+            app.append_palette_char(character);
+        }
+        assert_eq!(
+            app.palette_matches().next().map(|command| command.name),
+            Some("Collapse all modules")
+        );
+        app.execute_palette_command().unwrap();
+        assert!(app.collapsed_modules.contains("module.app"));
     }
 
     #[test]

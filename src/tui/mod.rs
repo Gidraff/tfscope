@@ -129,6 +129,32 @@ fn run_app(
 
         if event::poll(Duration::from_millis(100))? {
             if let Event::Key(key) = event::read()? {
+                if key.code == KeyCode::Char('p')
+                    && key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !app.help_visible()
+                    && !app.command_palette_active()
+                {
+                    app.begin_palette();
+                    continue;
+                }
+
+                if app.command_palette_active() {
+                    match key.code {
+                        KeyCode::Esc => app.cancel_palette(),
+                        KeyCode::Enter => app.execute_palette_command()?,
+                        KeyCode::Backspace => app.backspace_palette(),
+                        KeyCode::Up => app.select_palette_previous(),
+                        KeyCode::Down => app.select_palette_next(),
+                        KeyCode::Char(character)
+                            if !key.modifiers.contains(KeyModifiers::CONTROL) =>
+                        {
+                            app.append_palette_char(character)
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+
                 if app.search_active {
                     match key.code {
                         KeyCode::Esc => app.cancel_search(),
@@ -159,6 +185,7 @@ fn run_app(
                         app.reset_all_filters()
                     }
                     KeyCode::Esc => return Ok(()),
+                    KeyCode::Char(':') => app.begin_palette(),
                     KeyCode::Char('/') => app.begin_search(),
                     KeyCode::Char('0') => app.reset_all_filters(),
                     KeyCode::Char('1') => app.toggle_action_filter(0),

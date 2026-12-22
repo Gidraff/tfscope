@@ -12,6 +12,7 @@ Reading a 2,000-line `terraform plan` JSON output or tracing downstream dependen
 * **Topological Blast-Radius Tree:** Powered by `petgraph`, visualizing both upstream dependencies (`depends_on`) and cascading downstream impacts in topological depth order.
 * **Secret-Safe Diff & State Inspector:** Automatically masks `before_sensitive` and `after_sensitive` fields as `[REDACTED]` by default, with a single-key toggle (`s`) to reveal when needed.
 * **Instant Fuzzy Search & Action Filters:** Filter hundreds of resources in milliseconds using `nucleo-matcher` (`/`) or isolate `create`, `update`, `delete`, and `replace` actions (`1`–`4`).
+* **Fuzzy Command Palette (`:` / `Ctrl+p`):** Find and run common actions such as exporting an impact report, sorting by risk, clearing simulated taints, and managing module groups.
 * **Interactive What-If Taint Simulator (`d` / `D`):** Simulate replacing any resource, including no-op plan resources and `.tfstate` nodes, and highlight cascading downstream impacts with `[TAINT -/+]` and `[CASCADE -/+]`.
 * **Live File Watching (`--watch` / `-w`):** Keep `tfscope` open in a split pane and automatically reload when a plan JSON or `.tfstate` file changes on disk.
 * **Collapsible Module-Grouped Tree (`m`):** Group resources by Terraform module prefix (`root`, `module.*`) and fold or expand module groups.
@@ -78,6 +79,7 @@ tfscope terraform.tfstate
 | `Space` | Expand or collapse selected module in module view |
 | `Ctrl+d` / `Ctrl+u` | Scroll Diff / Attribute pane |
 | `?` | Open the keybinding help modal (`Esc` or `?` closes it) |
+| `:` / `Ctrl+p` | Open the fuzzy command palette (`Enter` executes; `Esc` cancels) |
 | `/` | Fuzzy search resources by address or type |
 | `1` / `2` / `3` / `4` | Filter by action (`+` Create, `~` Update, `-` Delete, `-/+` Replace) |
 | `5` | Filter to drifted resources in refresh-only plans |

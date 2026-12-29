@@ -1,0 +1,83 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.9.8",
+  "resource_changes": [
+    {
+      "address": "aws_instance.api",
+      "type": "aws_instance",
+      "name": "api",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "instance_type": "t3.medium",
+          "tags": {
+            "Environment": "production",
+            "Owner": "platform"
+          }
+        },
+        "after": {
+          "instance_type": "t3.medium",
+          "tags": {
+            "Environment": "production",
+            "Owner": "operations"
+          }
+        }
+      }
+    },
+    {
+      "address": "aws_instance.worker",
+      "type": "aws_instance",
+      "name": "worker",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["no-op"],
+        "before": {
+          "instance_type": "t3.small"
+        },
+        "after": {
+          "instance_type": "t3.small"
+        }
+      }
+    }
+  ],
+  "resource_drift": [
+    {
+      "address": "aws_instance.api",
+      "type": "aws_instance",
+      "name": "api",
+      "provider_name": "registry.terraform.io/hashicorp/aws",
+      "change": {
+        "actions": ["update"],
+        "before": {
+          "instance_type": "t3.medium",
+          "tags": {
+            "Environment": "production",
+            "Owner": "platform"
+          }
+        },
+        "after": {
+          "instance_type": "t3.medium",
+          "tags": {
+            "Environment": "production",
+            "Owner": "operations"
+          }
+        }
+      }
+    }
+  ],
+  "configuration": {
+    "root_module": {
+      "resources": [
+        {
+          "address": "aws_instance.api",
+          "depends_on": []
+        },
+        {
+          "address": "aws_instance.worker",
+          "depends_on": ["aws_instance.api"]
+        }
+      ]
+    }
+  }
+}
